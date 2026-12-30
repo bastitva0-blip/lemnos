@@ -95,8 +95,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(source: Box<dyn AgentSource>, store: Store) -> Arc<Self> {
+    pub fn new(source: Box<dyn AgentSource>, mut store: Store) -> Arc<Self> {
         let roots = source.discover_roots();
+        store.set_agent(source.id(), source.capabilities());
         Arc::new(Self {
             source,
             roots,

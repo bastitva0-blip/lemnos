@@ -2,7 +2,8 @@
 
 use crate::humanize::{self, excerpt, last_segment};
 use crate::model::{
-    DebugInfo, Session, SessionDetail, Snapshot, Status, Subagent, Totals, Turn, Usage,
+    Capabilities, DebugInfo, Session, SessionDetail, Snapshot, Status, Subagent, Totals, Turn,
+    Usage,
 };
 use crate::parser::Event;
 use crate::pricing::Pricing;
@@ -70,6 +71,8 @@ pub struct Store {
     /// copies earlier responses into its own transcript; only the first session pays for them.
     counted_messages: HashSet<String>,
     pub debug: DebugInfo,
+    agent: &'static str,
+    capabilities: Capabilities,
 }
 
 impl Store {
@@ -79,7 +82,15 @@ impl Store {
             sessions: HashMap::new(),
             counted_messages: HashSet::new(),
             debug: DebugInfo::default(),
+            agent: "unknown",
+            capabilities: Capabilities::MONITOR_ONLY,
         }
+    }
+
+    /// Stamps every session from this store with the agent and what it supports.
+    pub fn set_agent(&mut self, agent: &'static str, capabilities: Capabilities) {
+        self.agent = agent;
+        self.capabilities = capabilities;
     }
 
     pub fn clear(&mut self) {
@@ -111,15 +122,13 @@ impl Store {
     }
 
     pub fn session(&self, id: &str, now: DateTime<Utc>) -> Option<Session> {
-        self.sessions
-            .get(id)
-            .map(|a| to_session(&self.pricing, id, a, now))
+        self.sessions.get(id).map(|a| to_session(self, id, a, now))
     }
 
     pub fn detail(&self, id: &str, now: DateTime<Utc>) -> Option<SessionDetail> {
         let a = self.sessions.get(id)?;
         Some(SessionDetail {
-            session: to_session(&self.pricing, id, a, now),
+            session: to_session(self, id, a, now),
             turns: a.turns.iter().cloned().collect(),
             subagents: a
                 .subagents
@@ -165,7 +174,7 @@ impl Store {
             .sessions
             .iter()
             .filter(|(_, a)| a.last_activity_at.is_some_and(|t| now_utc - t <= window))
-            .map(|(id, a)| to_session(&self.pricing, id, a, now_utc))
+            .map(|(id, a)| to_session(self, id, a, now_utc))
             .collect();
         sessions.sort_by(|a, b| {
             a.status
@@ -323,7 +332,8 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
     }
 }
 
-fn to_session(pricing: &Pricing, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
+fn to_session(store: &Store, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
+    let pricing = &store.pricing;
     let since = a.last_activity_at.map(|t| now - t);
     let status = match since {
         Some(d) if d < RUNNING_FOR => Status::Running,
@@ -340,7 +350,8 @@ fn to_session(pricing: &Pricing, id: &str, a: &Agg, now: DateTime<Utc>) -> Sessi
     let cost = a.costs.iter().fold(0.0, |sum, (_, c)| sum + c); // f64 sum() starts at -0.0
     Session {
         id: id.to_owned(),
-        agent: "claude-code",
+        agent: store.agent,
+        capabilities: store.capabilities,
         project_name: a.project_path.as_deref().map(last_segment),
         title: a
             .title_user
@@ -628,6 +639,29 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn sessions_carry_their_agent_and_its_capabilities() {
+        let mut s = store();
+        let now = t("2026-12-30T10:00:10Z");
+        s.apply("s1", vec![seen("2026-12-30T10:00:00Z")]);
+        let before = s.session("s1", now).unwrap();
+        assert_eq!(
+            (before.agent, before.capabilities),
+            ("unknown", Capabilities::MONITOR_ONLY)
+        );
+        let caps = Capabilities {
+            cost: true,
+            ..Capabilities::MONITOR_ONLY
+        };
+        s.set_agent("claude-code", caps);
+        let after = s.snapshot(
+            now.with_timezone(&FixedOffset::east_opt(0).unwrap()),
+            Duration::days(7),
+        );
+        assert_eq!(after.sessions[0].agent, "claude-code");
+        assert_eq!(after.sessions[0].capabilities, caps);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! lines that fail to parse are counted and skipped.
 
 use super::{AgentSource, Event, SessionCtx, ToolCall};
-use crate::model::Usage;
+use crate::model::{Capabilities, Usage};
 use crate::paths;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -19,6 +19,16 @@ pub struct ClaudeCodeSource {
 impl AgentSource for ClaudeCodeSource {
     fn id(&self) -> &'static str {
         "claude-code"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        // Approvals turn on once the hook server exists.
+        Capabilities {
+            monitor: true,
+            cost: true,
+            approve: false,
+            send_message: false,
+        }
     }
 
     fn discover_roots(&self) -> Vec<PathBuf> {
@@ -286,6 +296,15 @@ mod tests {
         let mut ctx = SessionCtx::default();
         let ev = src.parse_line(&mut ctx, line);
         (ev, ctx.skipped)
+    }
+
+    #[test]
+    fn claude_code_monitors_and_prices_but_cannot_approve_or_send_yet() {
+        let src = ClaudeCodeSource { override_dir: None };
+        let c = src.capabilities();
+        assert!(c.monitor && c.cost);
+        assert!(!c.approve && !c.send_message);
+        assert!(src.send_message("s", "hi").is_err());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 pub mod claude_code;
 
-use crate::model::Usage;
+use crate::model::{Capabilities, Usage};
 use chrono::{DateTime, Utc};
 use std::path::PathBuf;
 
@@ -61,8 +61,47 @@ pub struct SessionCtx {
     pub skipped: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendError {
+    /// This agent has no supported way to receive a message from Lemnos.
+    NotSupported,
+}
+
 pub trait AgentSource: Send + Sync {
     fn id(&self) -> &'static str;
+    /// What Lemnos can do with this agent. Defaults to monitoring only.
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::MONITOR_ONLY
+    }
     fn discover_roots(&self) -> Vec<PathBuf>;
     fn parse_line(&self, ctx: &mut SessionCtx, line: &str) -> Vec<Event>;
+    /// Sends a message into a session through the agent's own interface. No agent supports it yet.
+    fn send_message(&self, _session_id: &str, _text: &str) -> Result<(), SendError> {
+        Err(SendError::NotSupported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Bare;
+    impl AgentSource for Bare {
+        fn id(&self) -> &'static str {
+            "bare"
+        }
+        fn discover_roots(&self) -> Vec<PathBuf> {
+            Vec::new()
+        }
+        fn parse_line(&self, _: &mut SessionCtx, _: &str) -> Vec<Event> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_source_defaults_to_monitor_only_and_cannot_send() {
+        assert_eq!(Bare.capabilities(), Capabilities::MONITOR_ONLY);
+        assert!(Bare.capabilities().monitor);
+        assert_eq!(Bare.send_message("s", "hi"), Err(SendError::NotSupported));
+    }
 }
