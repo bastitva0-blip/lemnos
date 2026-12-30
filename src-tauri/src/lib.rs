@@ -39,7 +39,8 @@ pub fn run() {
                         windows::toggle_popover(app, None);
                     }
                 });
-            enable_autostart_once(app);
+            // Off until the first-run screen exists and the user opts in there.
+            enable_autostart_once(app, false);
 
             let engine = watcher::Engine::new(
                 Box::new(ClaudeCodeSource { override_dir: None }),
@@ -60,10 +61,10 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 
-/// Turns on launch at login the first time an installed build runs. Never again after that,
-/// so a user who switches it off in the OS keeps it off. Dev builds never register.
-fn enable_autostart_once(app: &tauri::App) {
-    if cfg!(debug_assertions) {
+/// Turns on launch at login once, after the user opted in. Never again after that, so a user
+/// who switches it off in the OS keeps it off. Dev builds never register.
+fn enable_autostart_once(app: &tauri::App, opted_in: bool) {
+    if !opted_in || cfg!(debug_assertions) {
         return;
     }
     let Ok(dir) = app.path().app_config_dir() else {
