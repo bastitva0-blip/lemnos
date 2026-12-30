@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costs, sessions, totals } from './sessions';
+import { costs, sessionDetail, sessions, totals } from './sessions';
 
 // The fixture header promises internally consistent numbers; screenshots and tests rely on it.
 const cents = (n: number) => Math.round(n * 100);
@@ -26,5 +26,16 @@ describe('fixtures/sessions', () => {
       expect(s.activity).toHaveLength(60);
       expect(Boolean(s.approval)).toBe(s.status === 'waiting');
     }
+  });
+});
+
+describe('fixtures/sessionDetail', () => {
+  it('turn costs sum to the session cost and turns are numbered up to the current turn', () => {
+    const s = sessions.find((x) => x.id === sessionDetail.sessionId)!;
+    expect(sumCents(sessionDetail.turns.map((t) => t.costUsd))).toBe(cents(s.costUsd));
+    expect(sessionDetail.turns[sessionDetail.turns.length - 1].index).toBe(s.turn);
+    expect(sumCents(sessionDetail.subagents.map((a) => a.costUsd))).toBeLessThanOrEqual(
+      cents(sessionDetail.turns[5].costUsd),
+    );
   });
 });

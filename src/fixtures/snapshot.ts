@@ -1,0 +1,67 @@
+// Adapts the fixture dataset to the IPC shapes, for screens rendered with ?fixtures=1.
+import type { Session, SessionDetail, Snapshot } from '../lib/types';
+import { costs, sessionDetail, sessions } from './sessions';
+
+const iso = (secAgo: number, now: number) => new Date(now - secAgo * 1000).toISOString();
+const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+
+function toSession(s: (typeof sessions)[number], now: number): Session {
+  return {
+    id: s.id,
+    agent: 'claude-code',
+    projectPath: s.projectPath.windows,
+    projectName: s.project,
+    model: null,
+    modelFamily: s.model,
+    status: s.status,
+    startedAt: null,
+    lastActivityAt: iso(s.lastActivitySecAgo, now),
+    lastAction: s.status === 'error' ? (s.error ?? s.lastAction) : s.lastAction,
+    costUsd: s.costUsd,
+    reportedCostUsd: null,
+    contextPct: s.contextPct,
+    usage: noUsage,
+    activity: s.activity,
+    subagents: s.id === sessionDetail.sessionId ? sessionDetail.subagents.map((a) => a.id) : [],
+    error: s.error ?? null,
+  };
+}
+
+export function fixtureSnapshot(now = Date.now()): Snapshot {
+  const list = sessions.map((s) => toSession(s, now));
+  return {
+    sessions: list,
+    totals: {
+      sessions: list.length,
+      waiting: list.filter((s) => s.status === 'waiting').length,
+      running: list.filter((s) => s.status === 'running').length,
+      errors: list.filter((s) => s.status === 'error').length,
+      todayUsd: costs.todayUsd,
+      weekUsd: costs.weekUsd,
+      monthUsd: costs.monthUsd,
+      incomplete: false,
+    },
+    debug: { roots: [], files: 0, lines: 0, skippedLines: 0, missingRoots: [], unreadable: [] },
+  };
+}
+
+export function fixtureDetail(id: string, now = Date.now()): SessionDetail | null {
+  const s = sessions.find((x) => x.id === id);
+  if (!s) return null;
+  const own = id === sessionDetail.sessionId;
+  return {
+    session: toSession(s, now),
+    turns: own
+      ? sessionDetail.turns.map((t) => ({
+          index: t.index,
+          startedAt: iso(t.startedSecAgo, now),
+          endedAt: iso(t.startedSecAgo - t.durationSec, now),
+          actions: t.actions,
+          costUsd: t.costUsd,
+          outputTokens: t.outputTokens,
+          error: 'error' in t ? (t.error ?? null) : null,
+        }))
+      : [],
+    subagents: own ? sessionDetail.subagents : [],
+  };
+}

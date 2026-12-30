@@ -141,3 +141,69 @@ export const costs = {
     { model: 'Haiku', usd: 0.18 },
   ],
 } as const;
+
+/** Turn history for the session detail screen. Turn costs sum to the session's costUsd. */
+export const sessionDetail = {
+  sessionId: 's-auth-migration',
+  turns: [
+    {
+      index: 1,
+      startedSecAgo: 3120,
+      durationSec: 95,
+      costUsd: 0.12,
+      outputTokens: 2100,
+      actions: ['Reading src/auth/session.ts', 'Searching files'],
+    },
+    {
+      index: 2,
+      startedSecAgo: 2860,
+      durationSec: 210,
+      costUsd: 0.18,
+      outputTokens: 3400,
+      actions: ['Editing src/auth/session.ts', 'Running npm test'],
+    },
+    {
+      index: 3,
+      startedSecAgo: 2410,
+      durationSec: 60,
+      costUsd: 0.09,
+      outputTokens: 1300,
+      actions: ['Running npm test'],
+      error: 'Failed: Running npm test',
+    },
+    {
+      index: 4,
+      startedSecAgo: 2200,
+      durationSec: 380,
+      costUsd: 0.31,
+      outputTokens: 6200,
+      actions: ['Reading src/auth/jwt.ts', 'Editing src/auth/jwt.ts', 'Running npm test'],
+    },
+    {
+      index: 5,
+      startedSecAgo: 1500,
+      durationSec: 240,
+      costUsd: 0.22,
+      outputTokens: 4100,
+      actions: ['Editing src/auth/middleware.ts', 'Running npm run lint'],
+    },
+    {
+      index: 6,
+      startedSecAgo: 900,
+      durationSec: 320,
+      costUsd: 0.27,
+      outputTokens: 5000,
+      actions: ['Running a subagent', 'Editing docs/auth.md'],
+    },
+    {
+      index: 7,
+      startedSecAgo: 180,
+      durationSec: 172,
+      costUsd: 0.23,
+      outputTokens: 3900,
+      actions: ['Reading src/auth/jwt.ts', 'Editing src/auth/jwt.ts'],
+    },
+  ],
+  /** Subagent cost is part of the turn that ran it (turn 6). */
+  subagents: [{ id: 'a3f9c2e1', costUsd: 0.11 }],
+};

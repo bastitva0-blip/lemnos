@@ -46,6 +46,29 @@ export interface DebugInfo {
   files: number;
   lines: number;
   skippedLines: number;
+  missingRoots: string[];
+  unreadable: string[];
+}
+
+export interface Turn {
+  index: number;
+  startedAt: string | null;
+  endedAt: string | null;
+  actions: string[];
+  costUsd: number;
+  outputTokens: number;
+  error: string | null;
+}
+
+export interface Subagent {
+  id: string;
+  costUsd: number;
+}
+
+export interface SessionDetail {
+  session: Session;
+  turns: Turn[];
+  subagents: Subagent[];
 }
 
 export interface Snapshot {
