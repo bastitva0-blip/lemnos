@@ -93,3 +93,26 @@ body {
     animation: none;
   }
 }
+
+/* Thin monochrome scrollbars. Standard properties for WebView2; the -webkit- rules cover
+   WKWebView, and Chromium ignores them once scrollbar-color is set. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hairline);
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

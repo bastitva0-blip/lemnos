@@ -62,8 +62,8 @@ export function SessionRow({
         <span className="ml-auto font-mono text-mono tabular-nums">{s.costUsd === null ? '—' : usd(s.costUsd)}</span>
       </div>
       <div className="mt-1 flex items-center gap-2 pl-6 text-small text-fg2">
-        <span className={`min-w-0 truncate ${s.status === 'error' ? 'underline' : ''}`}>
-          {s.status === 'error' ? 'Error' : null}
+        <span className="min-w-0 truncate">
+          {s.status === 'error' && <span className="underline">Error</span>}
           {s.status === 'error' && s.lastAction ? ' · ' : null}
           {s.lastAction}
         </span>
@@ -72,11 +72,11 @@ export function SessionRow({
           {ago(s.secondsAgo)}
         </span>
       </div>
-      {s.status !== 'done' && !waiting && (
+      {(s.status === 'running' || s.status === 'error') && (
         <div className="mt-2 pl-6">
           <ActivityLine
             samples={s.activity}
-            state={s.status === 'error' ? 'error' : s.status === 'idle' ? 'idle' : 'live'}
+            state={s.status === 'error' ? 'error' : 'live'}
             height={size === 'popover' ? 16 : 20}
           />
         </div>
