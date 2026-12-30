@@ -38,6 +38,10 @@ npm run check
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+## Known issues
+
+- Windows: the tray icon follows the app theme, not the taskbar setting. If Windows uses a light app theme with a dark taskbar (or the reverse), the icon can be hard to see.
+
 ## License
 
 [MIT](LICENSE)
