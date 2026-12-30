@@ -1,20 +1,24 @@
 //! Tauri commands and events for the UI.
 
-use crate::model::{Session, Snapshot};
+use crate::model::{SessionDetail, Snapshot};
 use crate::watcher::Engine;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
+// Async so they run off the main thread: during the first scan they wait for the engine lock.
 #[tauri::command]
-pub fn get_snapshot(engine: State<'_, Arc<Engine>>) -> Snapshot {
-    engine.snapshot()
+pub async fn get_snapshot(engine: State<'_, Arc<Engine>>) -> Result<Snapshot, ()> {
+    Ok(engine.snapshot())
 }
 
 #[tauri::command]
-pub fn get_session(engine: State<'_, Arc<Engine>>, id: String) -> Option<Session> {
-    engine.session(&id)
+pub async fn get_session_detail(
+    engine: State<'_, Arc<Engine>>,
+    id: String,
+) -> Result<Option<SessionDetail>, ()> {
+    Ok(engine.detail(&id))
 }
 
 #[tauri::command]
@@ -38,7 +42,9 @@ pub fn start(app: AppHandle, engine: Arc<Engine>) {
             let changed = engine.dirty.swap(false, Ordering::AcqRel);
             if changed || last.elapsed() >= Duration::from_secs(1) {
                 // shortcut: sends the full snapshot, not a diff; fine for dozens of sessions, revisit if payloads grow.
-                let _ = app.emit("sessions:update", engine.snapshot());
+                let snapshot = engine.snapshot();
+                crate::windows::update_tray(&app, &snapshot.totals);
+                let _ = app.emit("sessions:update", snapshot);
                 last = Instant::now();
             }
         }

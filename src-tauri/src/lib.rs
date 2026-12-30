@@ -3,18 +3,43 @@ pub mod parser;
 pub mod paths;
 pub mod pricing;
 pub mod store;
+pub mod tray_icon;
 pub mod watcher;
 
 mod ipc;
+mod windows;
 
 use parser::claude_code::ClaudeCodeSource;
 use tauri::Manager;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+/// Passed by the login item so the app starts in the tray without opening its window.
+const HIDDEN_ARG: &str = "--hidden";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN_ARG]),
+        ))
         .setup(|app| {
+            let hidden = std::env::args().any(|a| a == HIDDEN_ARG);
+            windows::create(app.handle(), hidden)?;
+
+            // A shortcut taken by another app is not fatal; the tray still works.
+            let _ = app
+                .global_shortcut()
+                .on_shortcut("CommandOrControl+Alt+L", |app, _, e| {
+                    if e.state == ShortcutState::Pressed {
+                        windows::toggle_popover(app, None);
+                    }
+                });
+            enable_autostart_once(app);
+
             let engine = watcher::Engine::new(
                 Box::new(ClaudeCodeSource { override_dir: None }),
                 store::Store::new(pricing::Pricing::bundled()),
@@ -25,9 +50,29 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_snapshot,
-            ipc::get_session,
-            ipc::rescan
+            ipc::get_session_detail,
+            ipc::rescan,
+            windows::fit_popover,
+            windows::open_main,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Turns on launch at login the first time an installed build runs. Never again after that,
+/// so a user who switches it off in the OS keeps it off. Dev builds never register.
+fn enable_autostart_once(app: &tauri::App) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let marker = dir.join("autostart-initialized");
+    if marker.exists() {
+        return;
+    }
+    if app.autolaunch().enable().is_ok() {
+        let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&marker, b""));
+    }
 }
