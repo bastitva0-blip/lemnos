@@ -18,6 +18,8 @@ export interface SessionRowData {
   contextPct: number | null;
   secondsAgo: number;
   activity: number[];
+  /** The session's agent can answer approvals; Approve/Deny render only then. */
+  canApprove: boolean;
 }
 
 export function SessionRow({
@@ -81,7 +83,7 @@ export function SessionRow({
           />
         </div>
       )}
-      {waiting && (
+      {waiting && s.canApprove && (
         <div className="mt-3 flex items-center gap-2 pl-6" onClick={(e) => e.stopPropagation()}>
           <Button variant="primary" size={size} onClick={onApprove} hint={<Kbd action="approve" />}>
             Approve

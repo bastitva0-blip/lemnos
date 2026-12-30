@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ago, clock, ctx, tokens, usd, when } from './format';
-import { detectPlatform, displayPath, shortcut, trayName } from './platform';
+import { logPaths } from './agents';
+import { detectPlatform, shortcut, trayName } from './platform';
 
 describe('format', () => {
   it('formats money, context, time and tokens per the content rules', () => {
@@ -25,8 +26,8 @@ describe('platform', () => {
   it('renders shortcuts, paths and tray names per platform', () => {
     expect(shortcut('approve', 'macos')).toBe('⌘↩');
     expect(shortcut('approve', 'windows')).toBe('Ctrl+Enter');
-    expect(displayPath('windows')).toBe('%USERPROFILE%\\.claude\\projects\\');
-    expect(displayPath('macos')).toBe('~/.claude/projects/');
+    expect(logPaths('windows')).toEqual(['%USERPROFILE%\\.claude\\projects\\']);
+    expect(logPaths('macos')).toEqual(['~/.claude/projects/']);
     expect(trayName('windows')).toBe('system tray');
   });
 });

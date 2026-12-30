@@ -1,19 +1,20 @@
 import { Button, EmptyState } from '../components/ui';
 import { rescan } from '../lib/ipc';
-import { detectPlatform, displayPath } from '../lib/platform';
+import { logPaths, supportedAgents } from '../lib/agents';
+import { detectPlatform } from '../lib/platform';
 import type { ListState } from '../lib/listState';
 import type { Snapshot } from '../lib/types';
 
 export function ListPlaceholder({ state }: { state: Exclude<ListState, 'list'> }) {
-  const path = displayPath(detectPlatform());
+  const paths = logPaths(detectPlatform()).join(', ');
   if (state === 'loading') {
-    return <p className="py-12 text-center text-small text-fg2">Reading Claude Code logs…</p>;
+    return <p className="py-12 text-center text-small text-fg2">Reading agent logs…</p>;
   }
   if (state === 'no-logs') {
     return (
       <EmptyState
-        title="No Claude Code logs found"
-        body={`Lemnos looks in ${path}. Run Claude Code once, then rescan.`}
+        title="No agent logs found"
+        body={`Lemnos looks for ${supportedAgents()} logs in ${paths}. Run an agent once, then rescan.`}
         action={
           <Button variant="tertiary" onClick={() => rescan()}>
             Rescan
@@ -22,7 +23,7 @@ export function ListPlaceholder({ state }: { state: Exclude<ListState, 'list'> }
       />
     );
   }
-  return <EmptyState title="No sessions this week" body="Start Claude Code in any project and it appears here." />;
+  return <EmptyState title="No sessions this week" body="Start a coding agent in any project and it appears here." />;
 }
 
 /** Problems reading the logs that do not stop the list: unreadable folders, unknown lines. */

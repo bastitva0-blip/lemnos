@@ -238,3 +238,12 @@ export const sessionDetail = {
   /** Subagent cost is part of the turn that ran it (turn 6). */
   subagents: [{ id: 'a3f9c2e1', costUsd: 0.11 }],
 };
+
+/** Capabilities the Claude Code fixtures assume: approvals on, as in v1. */
+export const claudeCodeCapabilities = { monitor: true, cost: true, approve: true, sendMessage: false };
+
+/** A made-up second agent that can only be monitored, for tests of capability checks. */
+export const fakeAgent = {
+  id: 'fake-agent',
+  capabilities: { monitor: true, cost: false, approve: false, sendMessage: false },
+};

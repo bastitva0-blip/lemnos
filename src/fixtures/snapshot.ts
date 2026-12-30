@@ -1,6 +1,6 @@
 // Adapts the fixture dataset to the IPC shapes, for screens rendered with ?fixtures=1.
 import type { Session, SessionDetail, Snapshot } from '../lib/types';
-import { costs, sessionDetail, sessions } from './sessions';
+import { claudeCodeCapabilities, costs, fakeAgent, sessionDetail, sessions } from './sessions';
 
 const iso = (secAgo: number, now: number) => new Date(now - secAgo * 1000).toISOString();
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
@@ -10,6 +10,7 @@ function toSession(s: (typeof sessions)[number], now: number): Session {
   return {
     id: s.id,
     agent: 'claude-code',
+    capabilities: claudeCodeCapabilities,
     projectPath: s.projectPath.windows,
     projectName: s.project,
     title: s.title,
@@ -29,6 +30,12 @@ function toSession(s: (typeof sessions)[number], now: number): Session {
     turnCount: s.turn,
     lastTurnError: s.status === 'error',
   };
+}
+
+/** The waiting fixture session, as if it came from an agent that cannot approve or price. */
+export function fixtureFakeAgentSession(now = Date.now()): Session {
+  const waiting = sessions.find((s) => s.status === 'waiting')!;
+  return { ...toSession(waiting, now), id: 's-fake-agent', agent: fakeAgent.id, capabilities: fakeAgent.capabilities };
 }
 
 export function fixtureSnapshot(now = Date.now()): Snapshot {

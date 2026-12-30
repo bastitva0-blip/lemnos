@@ -108,7 +108,7 @@ function Panel({ theme }: { theme: 'light' | 'dark' }) {
         <SectionLabel>Empty state</SectionLabel>
         <EmptyState
           title="No sessions yet"
-          body="Start Claude Code in any project and it appears here."
+          body="Start a coding agent in any project and it appears here."
           action={<Button variant="tertiary">Rescan</Button>}
         />
       </div>

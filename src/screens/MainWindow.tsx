@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavItem } from '../components/ui';
+import { supportedAgents } from '../lib/agents';
 import { onOpenSession } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
 import { useSnapshot } from '../lib/useSnapshot';
@@ -49,7 +50,9 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           <NavItem selected count={snap?.totals.sessions} onClick={back}>
             Sessions
           </NavItem>
-          <p className="mt-auto px-2 pb-1 text-small text-fg2">Codex and OpenCode — coming soon</p>
+          <p className="mt-auto px-2 pb-1 text-small text-fg2">
+            {supportedAgents()} today · Codex, OpenCode and Antigravity coming
+          </p>
         </nav>
         <main
           ref={scroller}

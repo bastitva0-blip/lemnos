@@ -39,10 +39,11 @@ export function toRows(sessions: Session[], now: number): SessionRowData[] {
       model: s.modelFamily,
       status: s.status,
       lastAction: statusLine(s, now),
-      costUsd: s.costUsd,
+      costUsd: s.capabilities.cost ? s.costUsd : null,
       contextPct: s.contextPct,
       secondsAgo: secondsSince(s.lastActivityAt, now),
       activity: s.activity,
+      canApprove: s.capabilities.approve,
     };
   });
 }

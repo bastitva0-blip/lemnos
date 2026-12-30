@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Button, SectionLabel, StatusGlyph } from '../components/ui';
 import { ago, ctx, tokens, usd, when } from '../lib/format';
+import { agentLabel } from '../lib/agents';
 import { secondsSince } from '../lib/rows';
 import type { Snapshot, Turn, Usage } from '../lib/types';
 import { useSessionDetail } from '../lib/useSnapshot';
@@ -140,13 +141,14 @@ export function SessionDetail({
           <StatusGlyph state={s.status} />
           <h1 className="min-w-0 truncate text-title font-semibold">{s.title ?? s.projectName ?? s.id.slice(0, 8)}</h1>
           {s.modelFamily && <span className="font-mono text-mono-sm text-fg2">{s.modelFamily}</span>}
+          <span className="rounded-sm border border-line px-1 text-small text-fg2">{agentLabel(s.agent)}</span>
         </div>
         {s.projectPath && <p className="mt-1 pl-6 font-mono text-mono-sm text-fg2">{s.projectPath}</p>}
       </div>
 
       <div className="space-y-3 border-y border-line py-4">
         <dl className="grid grid-cols-4 gap-6">
-          <Stat label="Cost (API equivalent)">{s.costUsd === null ? '—' : usd(s.costUsd)}</Stat>
+          <Stat label="Cost (API equivalent)">{s.costUsd === null || !s.capabilities.cost ? '—' : usd(s.costUsd)}</Stat>
           <Stat label="Context">{s.contextPct === null ? '—' : ctx(s.contextPct)}</Stat>
           <Stat label="Last activity">{ago(secondsSince(s.lastActivityAt, now))}</Stat>
           <Stat label="Started">{when(s.startedAt, now)}</Stat>
@@ -155,8 +157,8 @@ export function SessionDetail({
       </div>
       {s.reportedCostUsd !== null && (
         <p className="-mt-6 text-small text-fg2">
-          Claude Code reports {usd(s.reportedCostUsd)}. Lemnos computes cost from token counts; the two can differ for
-          resumed sessions.
+          {agentLabel(s.agent)} reports {usd(s.reportedCostUsd)}. Lemnos computes cost from token counts; the two can
+          differ for resumed sessions.
         </p>
       )}
 

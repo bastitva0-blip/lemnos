@@ -1,7 +1,8 @@
 import { Button, SessionRow } from '../components/ui';
 import { usd } from '../lib/format';
 import { rescan } from '../lib/ipc';
-import { detectPlatform, displayPath } from '../lib/platform';
+import { logPaths } from '../lib/agents';
+import { detectPlatform } from '../lib/platform';
 import { toRows } from '../lib/rows';
 import type { Snapshot, Totals } from '../lib/types';
 import { listState } from '../lib/listState';
@@ -64,7 +65,7 @@ export function Sessions({ snap, now, onOpen }: { snap: Snapshot | null; now: nu
 
       <footer className="mt-6 flex items-center justify-between border-t border-line pt-3 text-small text-fg2">
         <span>
-          Watching <span className="font-mono text-mono-sm">{displayPath(detectPlatform())}</span>
+          Watching <span className="font-mono text-mono-sm">{logPaths(detectPlatform()).join(', ')}</span>
         </span>
         <Button variant="tertiary" onClick={() => rescan()}>
           Rescan
