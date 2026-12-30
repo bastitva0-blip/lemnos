@@ -121,6 +121,34 @@ mod tests {
     }
 
     #[test]
+    fn cache_writes_are_priced_by_duration_for_every_bundled_model() {
+        let p = Pricing::bundled();
+        for (model, price) in &p.models {
+            let r = &price.rates;
+            assert!(r.cache_write_1h > r.cache_write_5m, "{model}");
+            // 50k tokens: below any long-context tier threshold.
+            let w5 = p.cost(model, &usage(0, 0, 0, 50_000, 0)).unwrap() * 20.0;
+            let w1 = p.cost(model, &usage(0, 0, 0, 0, 50_000)).unwrap() * 20.0;
+            assert!(
+                close(w5, r.cache_write_5m) && close(w1, r.cache_write_1h),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn sonnet_5_5_matches_the_published_rates() {
+        // Published 2026-12-30: input 2, output 10, cache read 0.10 (0.05x input), 5m write 2.50, 1h write 4.
+        let p = Pricing::bundled();
+        let per_kind = |u: Usage| p.cost("claude-sonnet-5-5", &u).unwrap();
+        assert!(close(per_kind(usage(1_000_000, 0, 0, 0, 0)), 2.0));
+        assert!(close(per_kind(usage(0, 1_000_000, 0, 0, 0)), 10.0));
+        assert!(close(per_kind(usage(0, 0, 1_000_000, 0, 0)), 0.1));
+        assert!(close(per_kind(usage(0, 0, 0, 1_000_000, 0)), 2.5));
+        assert!(close(per_kind(usage(0, 0, 0, 0, 1_000_000)), 4.0));
+    }
+
+    #[test]
     fn longest_prefix_wins_and_unknown_is_none() {
         let p = Pricing::from_json(JSON).unwrap();
         assert_eq!(
