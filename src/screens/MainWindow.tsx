@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavItem } from '../components/ui';
 import { onOpenSession } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
@@ -12,15 +12,30 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
   const platform = detectPlatform();
   const { snap, now } = useSnapshot();
   const [open, setOpen] = useState<string | null>(initialSession);
+  const scroller = useRef<HTMLElement>(null);
+  const listScroll = useRef(0);
+
+  // Remember where the list was, so going back lands on the same rows.
+  const show = useCallback((id: string) => {
+    setOpen((current) => {
+      if (current === null && scroller.current) listScroll.current = scroller.current.scrollTop;
+      return id;
+    });
+  }, []);
   const back = useCallback(() => setOpen(null), []);
+
+  // A detail starts at the top; the list returns to its previous position.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = open ? 0 : listScroll.current;
+  }, [open]);
 
   useEffect(() => {
     if (!isTauri()) return;
-    const unlisten = onOpenSession(setOpen);
+    const unlisten = onOpenSession(show);
     return () => {
       unlisten.then((u) => u());
     };
-  }, []);
+  }, [show]);
 
   return (
     <div className="relative flex h-full flex-col bg-bg text-fg">
@@ -36,11 +51,14 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           </NavItem>
           <p className="mt-auto px-2 pb-1 text-small text-fg2">Codex and OpenCode — coming soon</p>
         </nav>
-        <main className={`min-w-0 flex-1 overflow-y-auto p-6 ${platform === 'macos' ? 'pt-[52px]' : ''}`}>
+        <main
+          ref={scroller}
+          className={`min-w-0 flex-1 overflow-y-auto p-6 ${platform === 'macos' ? 'pt-[52px]' : ''}`}
+        >
           {open ? (
-            <SessionDetail id={open} snap={snap} now={now} onBack={back} />
+            <SessionDetail key={open} id={open} snap={snap} now={now} onBack={back} />
           ) : (
-            <Sessions snap={snap} now={now} onOpen={setOpen} />
+            <Sessions snap={snap} now={now} onOpen={show} />
           )}
         </main>
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, ctx, tokens, usd } from './format';
+import { ago, clock, ctx, tokens, usd, when } from './format';
 import { detectPlatform, displayPath, shortcut, trayName } from './platform';
 
 describe('format', () => {
@@ -28,5 +28,25 @@ describe('platform', () => {
     expect(displayPath('windows')).toBe('%USERPROFILE%\\.claude\\projects\\');
     expect(displayPath('macos')).toBe('~/.claude/projects/');
     expect(trayName('windows')).toBe('system tray');
+  });
+});
+
+describe('when', () => {
+  // Local-time dates, so the test passes in any time zone.
+  const now = new Date(2026, 11, 30, 10, 0).getTime();
+  const at = (y: number, m: number, d: number, h: number, min: number) => new Date(y, m, d, h, min).toISOString();
+
+  it('shows time today, "Yesterday" for yesterday, date otherwise, and the year only when it differs', () => {
+    expect(when(at(2026, 11, 30, 9, 5), now)).toBe('9:05 am');
+    expect(when(at(2026, 11, 29, 16, 54), now)).toBe('Yesterday, 4:54 pm');
+    expect(when(at(2026, 11, 27, 16, 54), now)).toBe('27 Dec, 4:54 pm');
+    expect(when(at(2025, 11, 27, 0, 3), now)).toBe('27 Dec 2025, 12:03 am');
+    expect(when(null, now)).toBe('—');
+  });
+
+  it('crosses month and year boundaries by calendar day', () => {
+    const jan1 = new Date(2027, 0, 1, 0, 30).getTime();
+    expect(when(at(2026, 11, 31, 23, 59), jan1)).toBe('Yesterday, 11:59 pm');
+    expect(clock(new Date(2026, 0, 1, 12, 0))).toBe('12:00 pm');
   });
 });
