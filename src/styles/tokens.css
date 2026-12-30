@@ -1,0 +1,46 @@
+/* Colour tokens. tailwind.config.js maps its theme to these variables. */
+:root,
+[data-theme='light'] {
+  --bg: #ffffff;
+  --surface-1: #fafafa;
+  --surface-2: #f2f2f2;
+  --surface-3: #e8e8e8;
+  --hairline: #e0e0e0;
+  --text: #000000;
+  --text-2: #616161;
+  --text-3: #808080;
+  --invert-bg: #000000;
+  --invert-text: #ffffff;
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+[data-theme='dark'] {
+  --bg: #000000;
+  --surface-1: #0a0a0a;
+  --surface-2: #141414;
+  --surface-3: #1f1f1f;
+  --hairline: #2a2a2a;
+  --text: #ffffff;
+  --text-2: #8a8a8a;
+  --text-3: #6b6b6b;
+  --invert-bg: #ffffff;
+  --invert-text: #000000;
+  --shadow-pop: none; /* dark mode uses hairline border instead */
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #000000;
+    --surface-1: #0a0a0a;
+    --surface-2: #141414;
+    --surface-3: #1f1f1f;
+    --hairline: #2a2a2a;
+    --text: #ffffff;
+    --text-2: #8a8a8a;
+    --text-3: #6b6b6b;
+    --invert-bg: #ffffff;
+    --invert-text: #000000;
+    --shadow-pop: none;
+  }
+}
+/* Note: `:root, [data-theme="light"]` above sets light values on :root; this block
+   overrides them when no explicit data-theme is set and the OS is dark. The app should
+   still always set data-theme explicitly from Settings (System resolves via the OS). */
