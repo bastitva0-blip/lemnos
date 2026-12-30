@@ -61,6 +61,8 @@ struct Line {
     error: Option<Value>,
     #[serde(rename = "totalCostUSD")]
     total_cost_usd: Option<f64>,
+    custom_title: Option<String>,
+    ai_title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,8 +77,9 @@ struct Message {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Content {
-    // Blocks first: untagged tries variants in order, and Other accepts anything.
+    // Other last: untagged tries variants in order, and Other accepts anything.
     Blocks(Vec<Block>),
+    Text(String),
     Other(serde::de::IgnoredAny),
 }
 
@@ -87,6 +90,7 @@ struct Block {
     name: Option<String>,
     input: Option<ToolInput>,
     is_error: Option<bool>,
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -185,9 +189,29 @@ fn events(l: Line) -> Vec<Event> {
                     .any(|b| b.kind == "tool_result" && b.is_error == Some(true));
                 out.push(Event::ToolResult { is_error });
             }
-            Some(_) if !l.is_meta => out.push(Event::UserPrompt),
+            Some(content) if !l.is_meta => {
+                if let Some(text) = prompt_text(content) {
+                    out.push(Event::UserPrompt { text });
+                }
+            }
             _ => {}
         },
+        ("custom-title", _) => {
+            if let Some(text) = l.custom_title.filter(|t| !t.trim().is_empty()) {
+                out.push(Event::Title {
+                    text,
+                    user_set: true,
+                });
+            }
+        }
+        ("ai-title", _) => {
+            if let Some(text) = l.ai_title.filter(|t| !t.trim().is_empty()) {
+                out.push(Event::Title {
+                    text,
+                    user_set: false,
+                });
+            }
+        }
         ("system", Some("turn_duration" | "stop_hook_summary")) => out.push(Event::TurnEnd),
         ("system", Some("compact_boundary")) => out.push(Event::Compacted),
         ("system", Some("api_error")) => {
@@ -213,6 +237,38 @@ fn events(l: Line) -> Vec<Event> {
         _ => {}
     }
     out
+}
+
+/// The text of a user line. Outer `None`: not a prompt at all (an interruption notice or the
+/// output of a local command). Inner `None`: a prompt without text.
+fn prompt_text(content: Content) -> Option<Option<String>> {
+    let text = match content {
+        Content::Text(s) => s,
+        Content::Blocks(blocks) => blocks
+            .into_iter()
+            .filter(|b| b.kind == "text")
+            .filter_map(|b| b.text)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Content::Other(_) => String::new(),
+    };
+    let text = text.trim();
+    if text.starts_with("[Request interrupted") {
+        return None;
+    }
+    if text.starts_with('<') {
+        // Slash commands are wrapped in tags; anything else in tags is tool or command output.
+        let name = tag(text, "command-name")?;
+        let args = tag(text, "command-args").unwrap_or_default();
+        return Some(Some(format!("{name} {args}").trim().to_owned()));
+    }
+    Some((!text.is_empty()).then(|| text.to_owned()))
+}
+
+fn tag(text: &str, name: &str) -> Option<String> {
+    let start = text.find(&format!("<{name}>"))? + name.len() + 2;
+    let end = text[start..].find(&format!("</{name}>"))? + start;
+    Some(text[start..end].trim().to_owned())
 }
 
 fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
@@ -291,9 +347,69 @@ mod tests {
         let err = r#"{"type":"user","timestamp":"2026-12-30T10:00:01Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"boom","is_error":true}]}}"#;
         assert_eq!(parse(err).0[1], Event::ToolResult { is_error: true });
         let prompt = r#"{"type":"user","timestamp":"2026-12-30T10:00:01Z","message":{"role":"user","content":"fix it"}}"#;
-        assert_eq!(parse(prompt).0[1], Event::UserPrompt);
+        assert_eq!(
+            parse(prompt).0[1],
+            Event::UserPrompt {
+                text: Some("fix it".into())
+            }
+        );
         let meta = r#"{"type":"user","isMeta":true,"timestamp":"2026-12-30T10:00:01Z","message":{"role":"user","content":"x"}}"#;
         assert_eq!(parse(meta).0.len(), 1);
+    }
+
+    #[test]
+    fn prompt_text_from_blocks_commands_and_non_prompts() {
+        let user = |content: &str| {
+            format!(
+                r#"{{"type":"user","timestamp":"2026-12-30T10:00:01Z","message":{{"role":"user","content":{content}}}}}"#
+            )
+        };
+        let blocks = user(r#"[{"type":"text","text":"add a test"},{"type":"image","source":{}}]"#);
+        assert_eq!(
+            parse(&blocks).0[1],
+            Event::UserPrompt {
+                text: Some("add a test".into())
+            }
+        );
+        let image_only = user(r#"[{"type":"image","source":{}}]"#);
+        assert_eq!(parse(&image_only).0[1], Event::UserPrompt { text: None });
+        let command =
+            user(r#""<command-name>/review</command-name><command-args>main</command-args>""#);
+        assert_eq!(
+            parse(&command).0[1],
+            Event::UserPrompt {
+                text: Some("/review main".into())
+            }
+        );
+        let stdout = user(r#""<local-command-stdout>ok</local-command-stdout>""#);
+        assert_eq!(parse(&stdout).0.len(), 1, "command output is not a prompt");
+        let interrupted = user(r#"[{"type":"text","text":"[Request interrupted by user]"}]"#);
+        assert_eq!(parse(&interrupted).0.len(), 1);
+    }
+
+    #[test]
+    fn titles() {
+        let custom = r#"{"type":"custom-title","customTitle":"Tray polish","sessionId":"s"}"#;
+        assert_eq!(
+            parse(custom).0,
+            vec![Event::Title {
+                text: "Tray polish".into(),
+                user_set: true
+            }]
+        );
+        let ai = r#"{"type":"ai-title","aiTitle":"Fix login","sessionId":"s"}"#;
+        assert_eq!(
+            parse(ai).0,
+            vec![Event::Title {
+                text: "Fix login".into(),
+                user_set: false
+            }]
+        );
+        assert!(
+            parse(r#"{"type":"ai-title","aiTitle":"  ","sessionId":"s"}"#)
+                .0
+                .is_empty()
+        );
     }
 
     #[test]

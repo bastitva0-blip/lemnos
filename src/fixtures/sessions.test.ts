@@ -34,6 +34,7 @@ describe('fixtures/sessionDetail', () => {
     const s = sessions.find((x) => x.id === sessionDetail.sessionId)!;
     expect(sumCents(sessionDetail.turns.map((t) => t.costUsd))).toBe(cents(s.costUsd));
     expect(sessionDetail.turns[sessionDetail.turns.length - 1].index).toBe(s.turn);
+    expect(sessionDetail.turns.reduce((a, t) => a + t.outputTokens, 0)).toBe(sessionDetail.usage.output);
     expect(sumCents(sessionDetail.subagents.map((a) => a.costUsd))).toBeLessThanOrEqual(
       cents(sessionDetail.turns[5].costUsd),
     );

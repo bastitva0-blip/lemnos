@@ -1,9 +1,10 @@
 //! In-memory session state built from parser events, plus derived status and totals.
 
+use crate::humanize::{self, excerpt, last_segment};
 use crate::model::{
     DebugInfo, Session, SessionDetail, Snapshot, Status, Subagent, Totals, Turn, Usage,
 };
-use crate::parser::{Event, ToolCall};
+use crate::parser::Event;
 use crate::pricing::Pricing;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -34,6 +35,9 @@ struct Agg {
     subagents: BTreeSet<String>,
     subagent_costs: BTreeMap<String, f64>,
     turns: VecDeque<Turn>,
+    title_user: Option<String>,
+    title_ai: Option<String>,
+    first_prompt: Option<String>,
     // context of the line being applied
     line_ts: Option<DateTime<Utc>>,
     line_sidechain: bool,
@@ -217,16 +221,18 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                 return; // locally generated (e.g. "<synthetic>"), no API usage
             }
             if let Some(tool) = &tool {
-                let action = describe(tool, agg.project_path.as_deref());
-                if !agg.line_sidechain {
-                    let turn = agg.turn();
-                    if turn.actions.last() != Some(&action)
-                        && turn.actions.len() < MAX_ACTIONS_PER_TURN
-                    {
-                        turn.actions.push(action.clone());
+                // Internal tools return None and leave the previous action in place.
+                if let Some(action) = humanize::action(tool, agg.project_path.as_deref()) {
+                    agg.last_action = Some(action.label.clone());
+                    if !agg.line_sidechain {
+                        let turn = agg.turn();
+                        if turn.actions.last() != Some(&action)
+                            && turn.actions.len() < MAX_ACTIONS_PER_TURN
+                        {
+                            turn.actions.push(action);
+                        }
                     }
                 }
-                agg.last_action = Some(action);
             }
             if !agg.line_sidechain {
                 agg.model = Some(model.clone());
@@ -261,14 +267,27 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                 }
             }
         }
-        Event::UserPrompt => {
+        Event::Title { text, user_set } => {
+            let slot = if user_set {
+                &mut agg.title_user
+            } else {
+                &mut agg.title_ai
+            };
+            *slot = excerpt(&text, 60);
+        }
+        Event::UserPrompt { text } => {
             if !agg.line_sidechain {
+                let prompt = text.as_deref().and_then(|t| excerpt(t, 60));
+                if agg.first_prompt.is_none() {
+                    agg.first_prompt = text.as_deref().and_then(|t| excerpt(t, 50));
+                }
                 agg.error = None;
                 let index = agg.turns.back().map_or(1, |t| t.index + 1);
                 agg.turns.push_back(Turn {
                     index,
                     started_at: agg.line_ts,
                     ended_at: agg.line_ts,
+                    prompt,
                     ..Turn::default()
                 });
                 if agg.turns.len() > MAX_TURNS {
@@ -323,6 +342,13 @@ fn to_session(pricing: &Pricing, id: &str, a: &Agg, now: DateTime<Utc>) -> Sessi
         id: id.to_owned(),
         agent: "claude-code",
         project_name: a.project_path.as_deref().map(last_segment),
+        title: a
+            .title_user
+            .clone()
+            .or_else(|| a.title_ai.clone())
+            .or_else(|| a.first_prompt.clone()),
+        turn_count: a.turns.back().map_or(0, |t| t.index),
+        last_turn_error: a.turns.back().is_some_and(|t| t.error.is_some()),
         project_path: a.project_path.clone(),
         model_family: a.model.as_deref().and_then(model_family),
         model: a.model.clone(),
@@ -364,52 +390,11 @@ pub fn model_family(model: &str) -> Option<String> {
     Some(std::iter::once(first).chain(chars).collect())
 }
 
-fn last_segment(path: &str) -> String {
-    path.trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .to_owned()
-}
-
-fn relative<'a>(path: &'a str, cwd: Option<&str>) -> &'a str {
-    cwd.and_then(|c| path.strip_prefix(c))
-        .map(|p| p.trim_start_matches(['/', '\\']))
-        .filter(|p| !p.is_empty())
-        .unwrap_or(path)
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    let line = s.lines().next().unwrap_or("");
-    if line.chars().count() <= max {
-        line.to_owned()
-    } else {
-        format!("{}…", line.chars().take(max - 1).collect::<String>())
-    }
-}
-
-/// Short, human-readable description of a tool call, e.g. "Editing src/auth/jwt.ts".
-pub fn describe(t: &ToolCall, cwd: Option<&str>) -> String {
-    let file = t.file_path.as_deref().map(|p| relative(p, cwd));
-    match (t.name.as_str(), file, t.command.as_deref()) {
-        ("Bash" | "PowerShell", _, Some(cmd)) => format!("Running {}", truncate(cmd, 60)),
-        ("Bash" | "PowerShell", _, None) => "Running a command".to_owned(),
-        ("Edit" | "Write" | "MultiEdit" | "NotebookEdit", Some(f), _) => format!("Editing {f}"),
-        ("Read", Some(f), _) => format!("Reading {f}"),
-        ("Grep" | "Glob", _, _) => "Searching files".to_owned(),
-        ("Agent" | "Task", _, _) => "Running a subagent".to_owned(),
-        ("WebSearch" | "WebFetch", _, _) => "Searching the web".to_owned(),
-        (name, _, _) => match name.strip_prefix("mcp__") {
-            Some(rest) => format!("Using {}", rest.rsplit("__").next().unwrap_or(rest)),
-            None => format!("Using {name}"),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parser::Event::*;
+    use crate::parser::ToolCall;
     use chrono::FixedOffset;
 
     const PRICES: &str = r#"{ "models": { "claude-opus-5-5": { "input": 4, "output": 20, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2, "context_window": 1000000 } } }"#;
@@ -494,7 +479,10 @@ mod tests {
             command: Some(c.into()),
             file_path: None,
         };
-        s.apply("s1", vec![seen("2026-12-30T10:00:00Z"), UserPrompt]);
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:00Z"), UserPrompt { text: None }],
+        );
         s.apply(
             "s1",
             vec![
@@ -525,11 +513,16 @@ mod tests {
                 assistant("m2", 50, None),
             ],
         );
-        s.apply("s1", vec![seen("2026-12-30T10:01:00Z"), UserPrompt]);
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:01:00Z"), UserPrompt { text: None }],
+        );
         let d = s.detail("s1", t("2026-12-30T10:02:00Z")).unwrap();
         assert_eq!(d.turns.len(), 2);
         let first = &d.turns[0];
-        assert_eq!(first.actions, vec!["Running npm test".to_string()]);
+        let labels: Vec<&str> = first.actions.iter().map(|a| a.label.as_str()).collect();
+        assert_eq!(labels, vec!["Running npm test"]);
+        assert_eq!(first.actions[0].command.as_deref(), Some("npm test"));
         assert_eq!(first.output_tokens, 150);
         assert!(first.error.is_some());
         assert_eq!(first.ended_at, Some(t("2026-12-30T10:00:03Z"))); // includes subagent time
@@ -537,6 +530,104 @@ mod tests {
         assert!((d.subagents[0].cost_usd - sub_cost).abs() < 1e-12);
         assert!((first.cost_usd - d.session.cost_usd.unwrap()).abs() < 1e-12);
         assert_eq!(d.turns[1].index, 2);
+    }
+
+    #[test]
+    fn title_prefers_user_then_agent_then_first_prompt() {
+        let mut s = store();
+        let prompt = |text: &str| UserPrompt {
+            text: Some(text.into()),
+        };
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:00Z"),
+                prompt(
+                    "Please migrate the auth flow to the new token service and keep the old one",
+                ),
+            ],
+        );
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:01:00Z"), prompt("second prompt")],
+        );
+        let now = t("2026-12-30T10:02:00Z");
+        let title = s.session("s1", now).unwrap().title.unwrap();
+        assert_eq!(title, "Please migrate the auth flow to the new token…");
+        s.apply(
+            "s1",
+            vec![Title {
+                text: "Auth migration".into(),
+                user_set: false,
+            }],
+        );
+        assert_eq!(
+            s.session("s1", now).unwrap().title.as_deref(),
+            Some("Auth migration")
+        );
+        s.apply(
+            "s1",
+            vec![Title {
+                text: "My name".into(),
+                user_set: true,
+            }],
+        );
+        s.apply(
+            "s1",
+            vec![Title {
+                text: "Later AI title".into(),
+                user_set: false,
+            }],
+        );
+        assert_eq!(
+            s.session("s1", now).unwrap().title.as_deref(),
+            Some("My name")
+        );
+        let d = s.detail("s1", now).unwrap();
+        assert_eq!(d.turns[1].prompt.as_deref(), Some("second prompt"));
+        assert_eq!(d.session.turn_count, 2);
+    }
+
+    #[test]
+    fn internal_tools_keep_the_previous_action_and_last_turn_error_is_reported() {
+        let mut s = store();
+        let call = |name: &str| ToolCall {
+            name: name.into(),
+            command: Some("npm test".into()),
+            file_path: None,
+        };
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:00Z"), UserPrompt { text: None }],
+        );
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:01Z"),
+                assistant("m1", 10, Some(call("Bash"))),
+            ],
+        );
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:02Z"), ToolResult { is_error: true }],
+        );
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:03Z"),
+                assistant("m2", 10, Some(call("wrap_up"))),
+            ],
+        );
+        let sess = s.session("s1", t("2026-12-30T11:00:00Z")).unwrap();
+        assert_eq!(sess.last_action.as_deref(), Some("Running npm test"));
+        assert!(sess.last_turn_error);
+        assert_eq!(sess.turn_count, 1);
+        assert_eq!(
+            s.detail("s1", t("2026-12-30T11:00:00Z")).unwrap().turns[0]
+                .actions
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -571,7 +662,10 @@ mod tests {
         assert_eq!(errored.status, Status::Error);
         assert!(errored.error.is_some());
 
-        s.apply("s1", vec![seen("2026-12-30T10:03:00Z"), UserPrompt]);
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:03:00Z"), UserPrompt { text: None }],
+        );
         assert_eq!(
             s.session("s1", t("2026-12-30T10:04:00Z")).unwrap().status,
             Status::Idle
@@ -747,24 +841,5 @@ mod tests {
             Some("Sonnet")
         );
         assert_eq!(model_family("<synthetic>"), None);
-        assert_eq!(last_segment("/Users/me/dev/api/"), "api");
-        let edit = ToolCall {
-            name: "Edit".into(),
-            command: None,
-            file_path: Some(r"C:\dev\api\src\x.ts".into()),
-        };
-        assert_eq!(describe(&edit, Some(r"C:\dev\api")), r"Editing src\x.ts");
-        let bash = ToolCall {
-            name: "Bash".into(),
-            command: Some("vitest webhooks.spec.ts\nsecond line".into()),
-            file_path: None,
-        };
-        assert_eq!(describe(&bash, None), "Running vitest webhooks.spec.ts");
-        let mcp = ToolCall {
-            name: "mcp__0b3f__list_projects".into(),
-            command: None,
-            file_path: None,
-        };
-        assert_eq!(describe(&mcp, None), "Using list_projects");
     }
 }

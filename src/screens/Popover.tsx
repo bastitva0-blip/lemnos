@@ -5,7 +5,7 @@ import { Button, Kbd, SessionRow } from '../components/ui';
 import { usd } from '../lib/format';
 import { fitPopover, openMain, openSession } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
-import { toRow } from '../lib/rows';
+import { toRows } from '../lib/rows';
 import { useSnapshot } from '../lib/useSnapshot';
 import { listState } from '../lib/listState';
 import { ListPlaceholder } from './states';
@@ -53,10 +53,10 @@ export default function Popover() {
       ) : (
         // Six rows, then scroll.
         <div className="max-h-[504px] divide-y divide-line overflow-y-auto pt-2">
-          {active.map((s) => (
+          {toRows(active, now).map((r) => (
             // The divider sits on a plain wrapper; on the rounded row it would curve at the ends.
-            <div key={s.id} className="py-px">
-              <SessionRow s={toRow(s, now)} onOpen={() => openSession(s.id)} />
+            <div key={r.id} className="py-px">
+              <SessionRow s={r} onOpen={() => openSession(r.id)} />
             </div>
           ))}
         </div>

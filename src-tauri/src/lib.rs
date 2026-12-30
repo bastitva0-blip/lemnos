@@ -1,3 +1,4 @@
+pub mod humanize;
 pub mod model;
 pub mod parser;
 pub mod paths;

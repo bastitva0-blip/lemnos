@@ -9,6 +9,8 @@ import { StatusGlyph } from './StatusGlyph';
 export interface SessionRowData {
   id: string;
   name: string;
+  /** Project folder, shown after the name. */
+  folder: string | null;
   model: string | null;
   status: Status;
   lastAction: string | null;
@@ -55,6 +57,7 @@ export function SessionRow({
       <div className="flex items-center gap-2">
         <StatusGlyph state={s.status} size={16} />
         <span className="min-w-0 truncate text-heading font-semibold">{s.name}</span>
+        {s.folder && <span className="shrink-0 text-small text-fg2">{s.folder}</span>}
         {s.model && <span className="font-mono text-mono-sm text-fg2">{s.model}</span>}
         <span className="ml-auto font-mono text-mono tabular-nums">{s.costUsd === null ? '—' : usd(s.costUsd)}</span>
       </div>

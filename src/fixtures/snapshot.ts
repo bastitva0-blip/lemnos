@@ -6,24 +6,28 @@ const iso = (secAgo: number, now: number) => new Date(now - secAgo * 1000).toISO
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
 
 function toSession(s: (typeof sessions)[number], now: number): Session {
+  const own = s.id === sessionDetail.sessionId;
   return {
     id: s.id,
     agent: 'claude-code',
     projectPath: s.projectPath.windows,
     projectName: s.project,
+    title: s.title,
     model: null,
     modelFamily: s.model,
     status: s.status,
-    startedAt: null,
+    startedAt: own ? iso(sessionDetail.startedSecAgo, now) : null,
     lastActivityAt: iso(s.lastActivitySecAgo, now),
     lastAction: s.status === 'error' ? (s.error ?? s.lastAction) : s.lastAction,
     costUsd: s.costUsd,
     reportedCostUsd: null,
     contextPct: s.contextPct,
-    usage: noUsage,
+    usage: own ? sessionDetail.usage : noUsage,
     activity: s.activity,
     subagents: s.id === sessionDetail.sessionId ? sessionDetail.subagents.map((a) => a.id) : [],
     error: s.error ?? null,
+    turnCount: s.turn,
+    lastTurnError: s.status === 'error',
   };
 }
 
@@ -56,7 +60,8 @@ export function fixtureDetail(id: string, now = Date.now()): SessionDetail | nul
           index: t.index,
           startedAt: iso(t.startedSecAgo, now),
           endedAt: iso(t.startedSecAgo - t.durationSec, now),
-          actions: t.actions,
+          prompt: t.prompt,
+          actions: t.actions.map((a) => ({ label: a.label, command: 'command' in a ? (a.command ?? null) : null })),
           costUsd: t.costUsd,
           outputTokens: t.outputTokens,
           error: 'error' in t ? (t.error ?? null) : null,

@@ -14,19 +14,11 @@ import {
   type SessionRowData,
 } from './components/ui';
 import { sessions, totals } from './fixtures/sessions';
+import { fixtureSnapshot } from './fixtures/snapshot';
+import { toRows } from './lib/rows';
 
 // Dev-only component gallery (?gallery=1): every component, light and dark side by side.
-const rows: SessionRowData[] = sessions.map((s) => ({
-  id: s.id,
-  name: s.project,
-  model: s.model,
-  status: s.status,
-  lastAction: s.lastAction,
-  costUsd: s.costUsd,
-  contextPct: s.contextPct,
-  secondsAgo: s.lastActivitySecAgo,
-  activity: s.activity,
-}));
+const rows: SessionRowData[] = toRows(fixtureSnapshot().sessions, Date.now());
 const waiting = sessions.find((s) => s.approval)!;
 
 function Panel({ theme }: { theme: 'light' | 'dark' }) {

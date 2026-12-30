@@ -1,13 +1,10 @@
 import type React from 'react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, SectionLabel, StatusGlyph } from '../components/ui';
-import { ago, ctx, tokens, usd } from '../lib/format';
+import { ago, ctx, tokens, usd, when } from '../lib/format';
 import { secondsSince } from '../lib/rows';
-import type { Snapshot, Turn } from '../lib/types';
+import type { Snapshot, Turn, Usage } from '../lib/types';
 import { useSessionDetail } from '../lib/useSnapshot';
-
-const clock = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '—';
 
 function duration(t: Turn): string {
   if (!t.startedAt || !t.endedAt) return '—';
@@ -24,6 +21,76 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+const CACHE_HINT =
+  'Cached tokens are context the model already saw, re-used from the prompt cache and billed at a much lower rate than new input.';
+
+function TokenLine({ u }: { u: Usage }) {
+  return (
+    <p className="flex items-center gap-2 font-mono text-mono-sm tabular-nums text-fg2">
+      <span>
+        {tokens(u.cacheRead)} cached · {tokens(u.cacheWrite5m + u.cacheWrite1h)} cache write · {tokens(u.output)} out ·{' '}
+        {tokens(u.input)} new in
+      </span>
+      <span
+        tabIndex={0}
+        role="img"
+        aria-label={CACHE_HINT}
+        title={CACHE_HINT}
+        className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-fg2 font-sans text-[10px] leading-none"
+      >
+        i
+      </span>
+    </p>
+  );
+}
+
+function TurnRow({ t, expanded, onToggle }: { t: Turn; expanded: boolean; onToggle: () => void }) {
+  const panel = `turn-${t.index}-actions`;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={panel}
+        onClick={onToggle}
+        className="flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left transition-colors duration-100 ease-out hover:bg-s2"
+      >
+        <span className="shrink-0 text-heading font-semibold">Turn {t.index}</span>
+        <span className="min-w-0 flex-1 truncate text-small text-fg2">
+          {t.error && <span className="text-fg underline">Error</span>}
+          {t.error && t.prompt ? ' · ' : null}
+          {t.prompt ?? (t.error ? null : 'No prompt text')}
+        </span>
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-fg2">
+          {duration(t)} · {tokens(t.outputTokens)} out
+        </span>
+        <span className="w-14 shrink-0 text-right font-mono text-mono tabular-nums">{usd(t.costUsd)}</span>
+      </button>
+      {expanded && (
+        <div id={panel} className="space-y-1 px-2 pb-3">
+          {t.error && <p className="text-small text-fg2">{t.error}</p>}
+          {t.actions.length === 0 ? (
+            <p className="text-small text-fg2">No tool calls.</p>
+          ) : (
+            <ul className="space-y-1">
+              {t.actions.map((a, i) => (
+                <li key={i} className="text-small">
+                  <span className="text-fg2">{a.label}</span>
+                  {a.command && (
+                    <code className="mt-0.5 block whitespace-pre-wrap break-all rounded-sm bg-s2 px-2 py-1 font-mono text-mono-sm">
+                      {a.command}
+                    </code>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function SessionDetail({
   id,
   snap,
@@ -36,6 +103,8 @@ export function SessionDetail({
   onBack: () => void;
 }) {
   const detail = useSessionDetail(id, snap, now);
+  // Turns the user opened or closed; the rest follow the default (only the latest open).
+  const [toggled, setToggled] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onBack();
@@ -61,32 +130,29 @@ export function SessionDetail({
   const { session: s, turns, subagents } = detail;
   const u = s.usage;
   const hasUsage = u.input + u.output + u.cacheRead + u.cacheWrite5m + u.cacheWrite1h > 0;
+  const latest = turns.length ? turns[turns.length - 1].index : -1;
+  const isOpen = (i: number, x: Record<number, boolean>) => x[i] ?? i === latest;
   return (
     <div className="space-y-8">
       <div>
         {back}
         <div className="mt-2 flex items-center gap-2">
           <StatusGlyph state={s.status} />
-          <h1 className="text-title font-semibold">{s.projectName ?? s.id.slice(0, 8)}</h1>
+          <h1 className="min-w-0 truncate text-title font-semibold">{s.title ?? s.projectName ?? s.id.slice(0, 8)}</h1>
           {s.modelFamily && <span className="font-mono text-mono-sm text-fg2">{s.modelFamily}</span>}
         </div>
         {s.projectPath && <p className="mt-1 pl-6 font-mono text-mono-sm text-fg2">{s.projectPath}</p>}
       </div>
 
-      <dl className="grid grid-cols-4 gap-6 border-y border-line py-4">
-        <Stat label="Cost (API equivalent)">{s.costUsd === null ? '—' : usd(s.costUsd)}</Stat>
-        <Stat label="Context">{s.contextPct === null ? '—' : ctx(s.contextPct)}</Stat>
-        <Stat label="Last activity">{ago(secondsSince(s.lastActivityAt, now))}</Stat>
-        <Stat label="Started">{clock(s.startedAt)}</Stat>
-        {hasUsage && (
-          <>
-            <Stat label="Input">{tokens(u.input)}</Stat>
-            <Stat label="Output">{tokens(u.output)}</Stat>
-            <Stat label="Cache read">{tokens(u.cacheRead)}</Stat>
-            <Stat label="Cache write">{tokens(u.cacheWrite5m + u.cacheWrite1h)}</Stat>
-          </>
-        )}
-      </dl>
+      <div className="space-y-3 border-y border-line py-4">
+        <dl className="grid grid-cols-4 gap-6">
+          <Stat label="Cost (API equivalent)">{s.costUsd === null ? '—' : usd(s.costUsd)}</Stat>
+          <Stat label="Context">{s.contextPct === null ? '—' : ctx(s.contextPct)}</Stat>
+          <Stat label="Last activity">{ago(secondsSince(s.lastActivityAt, now))}</Stat>
+          <Stat label="Started">{when(s.startedAt, now)}</Stat>
+        </dl>
+        {hasUsage && <TokenLine u={u} />}
+      </div>
       {s.reportedCostUsd !== null && (
         <p className="-mt-6 text-small text-fg2">
           Claude Code reports {usd(s.reportedCostUsd)}. Lemnos computes cost from token counts; the two can differ for
@@ -120,27 +186,14 @@ export function SessionDetail({
         {turns.length === 0 ? (
           <p className="text-small text-fg2">No turns recorded yet.</p>
         ) : (
-          <ol className="divide-y divide-line">
+          <ol className="-mx-2 divide-y divide-line">
             {[...turns].reverse().map((t) => (
-              <li key={t.index} className="py-3">
-                <div className="flex items-baseline gap-3">
-                  <span className="text-heading font-semibold">Turn {t.index}</span>
-                  <span className="font-mono text-mono-sm tabular-nums text-fg2">
-                    {clock(t.startedAt)} · {duration(t)} · {tokens(t.outputTokens)} out
-                  </span>
-                  <span className="ml-auto font-mono text-mono tabular-nums">{usd(t.costUsd)}</span>
-                </div>
-                {t.error && <p className="mt-1 text-small underline">Error · {t.error}</p>}
-                {t.actions.length > 0 && (
-                  <ul className="mt-1 space-y-0.5">
-                    {t.actions.map((a, i) => (
-                      <li key={i} className="truncate text-small text-fg2">
-                        {a}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </li>
+              <TurnRow
+                key={t.index}
+                t={t}
+                expanded={isOpen(t.index, toggled)}
+                onToggle={() => setToggled((x) => ({ ...x, [t.index]: !isOpen(t.index, x) }))}
+              />
             ))}
           </ol>
         )}

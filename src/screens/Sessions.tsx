@@ -2,7 +2,7 @@ import { Button, SessionRow } from '../components/ui';
 import { usd } from '../lib/format';
 import { rescan } from '../lib/ipc';
 import { detectPlatform, displayPath } from '../lib/platform';
-import { toRow } from '../lib/rows';
+import { toRows } from '../lib/rows';
 import type { Snapshot, Totals } from '../lib/types';
 import { listState } from '../lib/listState';
 import { ListPlaceholder, LogWarnings } from './states';
@@ -53,9 +53,9 @@ export function Sessions({ snap, now, onOpen }: { snap: Snapshot | null; now: nu
           <ListPlaceholder state={state} />
         ) : (
           <div className="divide-y divide-line">
-            {snap!.sessions.map((s) => (
-              <div key={s.id} className="py-px">
-                <SessionRow s={toRow(s, now)} size="window" onOpen={() => onOpen(s.id)} />
+            {toRows(snap!.sessions, now).map((r) => (
+              <div key={r.id} className="py-px">
+                <SessionRow s={r} size="window" onOpen={() => onOpen(r.id)} />
               </div>
             ))}
           </div>

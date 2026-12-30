@@ -11,6 +11,8 @@ export type Risk = 'low' | 'med' | 'high';
 export interface FixtureSession {
   id: string;
   project: string;
+  /** Session title as the logs give it (user-set, agent-generated, or first prompt). */
+  title: string;
   projectPath: { windows: string; macos: string };
   model: 'Opus' | 'Sonnet' | 'Haiku';
   status: Status;
@@ -43,6 +45,7 @@ export const sessions: FixtureSession[] = [
   {
     id: 's-api-refactor',
     project: 'api-refactor',
+    title: 'Split the API client into modules',
     projectPath: { windows: 'C:\\dev\\api-refactor', macos: '~/dev/api-refactor' },
     model: 'Opus',
     status: 'waiting',
@@ -69,6 +72,7 @@ export const sessions: FixtureSession[] = [
   {
     id: 's-auth-migration',
     project: 'auth-migration',
+    title: 'Migrate auth to the new token service',
     projectPath: { windows: 'C:\\dev\\auth-migration', macos: '~/dev/auth-migration' },
     model: 'Sonnet',
     status: 'running',
@@ -82,6 +86,7 @@ export const sessions: FixtureSession[] = [
   {
     id: 's-billing-webhook',
     project: 'billing-webhook',
+    title: 'Handle refund webhooks',
     projectPath: { windows: 'C:\\dev\\billing-webhook', macos: '~/dev/billing-webhook' },
     model: 'Opus',
     status: 'running',
@@ -95,6 +100,7 @@ export const sessions: FixtureSession[] = [
   {
     id: 's-docs-sync',
     project: 'docs-sync',
+    title: 'Sync the docs with the new endpoints',
     projectPath: { windows: 'C:\\dev\\docs-sync', macos: '~/dev/docs-sync' },
     model: 'Haiku',
     status: 'idle',
@@ -108,6 +114,7 @@ export const sessions: FixtureSession[] = [
   {
     id: 's-legacy-parser',
     project: 'legacy-parser',
+    title: 'Port the legacy parser to Rust',
     projectPath: { windows: 'C:\\dev\\legacy-parser', macos: '~/dev/legacy-parser' },
     model: 'Sonnet',
     status: 'error',
@@ -145,6 +152,9 @@ export const costs = {
 /** Turn history for the session detail screen. Turn costs sum to the session's costUsd. */
 export const sessionDetail = {
   sessionId: 's-auth-migration',
+  startedSecAgo: 3120,
+  /** Session token totals; output equals the sum of turn output tokens. */
+  usage: { input: 302, output: 26000, cacheRead: 2_790_000, cacheWrite5m: 92_000, cacheWrite1h: 200_000 },
   turns: [
     {
       index: 1,
@@ -152,7 +162,8 @@ export const sessionDetail = {
       durationSec: 95,
       costUsd: 0.12,
       outputTokens: 2100,
-      actions: ['Reading src/auth/session.ts', 'Searching files'],
+      prompt: 'Look at how sessions are stored today and list what touches them',
+      actions: [{ label: 'Reading src/auth/session.ts' }, { label: 'Searching' }],
     },
     {
       index: 2,
@@ -160,7 +171,11 @@ export const sessionDetail = {
       durationSec: 210,
       costUsd: 0.18,
       outputTokens: 3400,
-      actions: ['Editing src/auth/session.ts', 'Running npm test'],
+      prompt: 'Move session storage behind an interface',
+      actions: [
+        { label: 'Editing src/auth/session.ts' },
+        { label: 'Running npm test', command: 'npm test -- src/auth' },
+      ],
     },
     {
       index: 3,
@@ -168,7 +183,8 @@ export const sessionDetail = {
       durationSec: 60,
       costUsd: 0.09,
       outputTokens: 1300,
-      actions: ['Running npm test'],
+      prompt: 'Run the tests again',
+      actions: [{ label: 'Running npm test', command: 'npm test -- src/auth' }],
       error: 'Failed: Running npm test',
     },
     {
@@ -177,7 +193,12 @@ export const sessionDetail = {
       durationSec: 380,
       costUsd: 0.31,
       outputTokens: 6200,
-      actions: ['Reading src/auth/jwt.ts', 'Editing src/auth/jwt.ts', 'Running npm test'],
+      prompt: 'Fix the failing token expiry test, the clock is mocked wrong',
+      actions: [
+        { label: 'Reading src/auth/jwt.ts' },
+        { label: 'Editing src/auth/jwt.ts' },
+        { label: 'Running npm test', command: 'npm test -- src/auth' },
+      ],
     },
     {
       index: 5,
@@ -185,7 +206,11 @@ export const sessionDetail = {
       durationSec: 240,
       costUsd: 0.22,
       outputTokens: 4100,
-      actions: ['Editing src/auth/middleware.ts', 'Running npm run lint'],
+      prompt: 'Wire the middleware to the new token service',
+      actions: [
+        { label: 'Editing src/auth/middleware.ts' },
+        { label: 'Running npm run lint', command: 'cd C:\\dev\\auth-migration && npm run lint -- --fix' },
+      ],
     },
     {
       index: 6,
@@ -193,7 +218,8 @@ export const sessionDetail = {
       durationSec: 320,
       costUsd: 0.27,
       outputTokens: 5000,
-      actions: ['Running a subagent', 'Editing docs/auth.md'],
+      prompt: 'Have a subagent update the auth docs',
+      actions: [{ label: 'Running a subagent' }, { label: 'Editing docs/auth.md' }],
     },
     {
       index: 7,
@@ -201,7 +227,12 @@ export const sessionDetail = {
       durationSec: 172,
       costUsd: 0.23,
       outputTokens: 3900,
-      actions: ['Reading src/auth/jwt.ts', 'Editing src/auth/jwt.ts'],
+      prompt: 'Refresh tokens five minutes before they expire',
+      actions: [
+        { label: 'Reading src/auth/jwt.ts' },
+        { label: 'Editing src/auth/jwt.ts' },
+        { label: 'Running npx vitest', command: 'npx vitest run src/auth/jwt.test.ts --reporter=dot' },
+      ],
     },
   ],
   /** Subagent cost is part of the turn that ran it (turn 6). */
