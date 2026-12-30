@@ -1,0 +1,637 @@
+//! In-memory session state built from parser events, plus derived status and totals.
+
+use crate::model::{DebugInfo, Session, Snapshot, Status, Totals, Usage};
+use crate::parser::{Event, ToolCall};
+use crate::pricing::Pricing;
+use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+/// No new line for this long and the session is no longer "running".
+pub const RUNNING_FOR: Duration = Duration::seconds(30);
+/// No new line for this long and an idle session counts as "done".
+pub const DONE_AFTER: Duration = Duration::minutes(30);
+const ACTIVITY_SECS: i64 = 60;
+
+#[derive(Default)]
+struct Agg {
+    project_path: Option<String>,
+    model: Option<String>,
+    started_at: Option<DateTime<Utc>>,
+    last_activity_at: Option<DateTime<Utc>>,
+    last_action: Option<String>,
+    usage: Usage,
+    /// Cost of each priced API response, at the time it was written.
+    costs: Vec<(DateTime<Utc>, f64)>,
+    unpriced: bool,
+    reported_cost: Option<f64>,
+    context_tokens: Option<u64>,
+    error: Option<String>,
+    output_samples: VecDeque<(DateTime<Utc>, u64)>,
+    subagents: BTreeSet<String>,
+    // context of the line being applied
+    line_ts: Option<DateTime<Utc>>,
+    line_sidechain: bool,
+}
+
+pub struct Store {
+    pricing: Pricing,
+    sessions: HashMap<String, Agg>,
+    /// API responses already counted, across all sessions. A resumed or forked session
+    /// copies earlier responses into its own transcript; only the first session pays for them.
+    counted_messages: HashSet<String>,
+    pub debug: DebugInfo,
+}
+
+impl Store {
+    pub fn new(pricing: Pricing) -> Self {
+        Self {
+            pricing,
+            sessions: HashMap::new(),
+            counted_messages: HashSet::new(),
+            debug: DebugInfo::default(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.sessions.clear();
+        self.counted_messages.clear();
+        self.debug = DebugInfo::default();
+    }
+
+    /// Applies the events of one transcript line to session `key`.
+    pub fn apply(&mut self, key: &str, events: Vec<Event>) {
+        self.debug.lines += 1;
+        let agg = self.sessions.entry(key.to_owned()).or_default();
+        agg.line_ts = None;
+        agg.line_sidechain = false;
+        for ev in events {
+            apply_event(&self.pricing, &mut self.counted_messages, agg, ev);
+        }
+    }
+
+    /// Records that a session's files changed at `now`, even before a timestamped line arrives.
+    pub fn touch(&mut self, key: &str, now: DateTime<Utc>) {
+        let agg = self.sessions.entry(key.to_owned()).or_default();
+        agg.last_activity_at = Some(agg.last_activity_at.map_or(now, |t| t.max(now)));
+    }
+
+    pub fn session(&self, id: &str, now: DateTime<Utc>) -> Option<Session> {
+        self.sessions
+            .get(id)
+            .map(|a| to_session(&self.pricing, id, a, now))
+    }
+
+    /// Sessions active within `window`, sorted by attention, plus spend totals for the
+    /// calendar day, ISO week and month of `now` in its time zone.
+    pub fn snapshot<Tz: TimeZone>(&self, now: DateTime<Tz>, window: Duration) -> Snapshot {
+        let now_utc = now.with_timezone(&Utc);
+        let tz = now.timezone();
+        let today = now.date_naive();
+        let week_start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+        let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+
+        let mut totals = Totals::default();
+        for agg in self.sessions.values() {
+            totals.incomplete |= agg.unpriced;
+            for (ts, usd) in &agg.costs {
+                let day = ts.with_timezone(&tz).date_naive();
+                if day > today {
+                    continue;
+                }
+                if day == today {
+                    totals.today_usd += usd;
+                }
+                if day >= week_start {
+                    totals.week_usd += usd;
+                }
+                if day >= month_start {
+                    totals.month_usd += usd;
+                }
+            }
+        }
+
+        let mut sessions: Vec<Session> = self
+            .sessions
+            .iter()
+            .filter(|(_, a)| a.last_activity_at.is_some_and(|t| now_utc - t <= window))
+            .map(|(id, a)| to_session(&self.pricing, id, a, now_utc))
+            .collect();
+        sessions.sort_by(|a, b| {
+            a.status
+                .attention_rank()
+                .cmp(&b.status.attention_rank())
+                .then(b.last_activity_at.cmp(&a.last_activity_at))
+        });
+
+        totals.sessions = sessions.len();
+        totals.waiting = count(&sessions, Status::Waiting);
+        totals.running = count(&sessions, Status::Running);
+        totals.errors = count(&sessions, Status::Error);
+        Snapshot {
+            sessions,
+            totals,
+            debug: self.debug.clone(),
+        }
+    }
+}
+
+fn count(sessions: &[Session], status: Status) -> usize {
+    sessions.iter().filter(|s| s.status == status).count()
+}
+
+fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, ev: Event) {
+    match ev {
+        Event::Seen {
+            ts,
+            cwd,
+            sidechain,
+            agent_id,
+        } => {
+            agg.line_ts = Some(ts);
+            agg.line_sidechain = sidechain;
+            agg.started_at = Some(agg.started_at.map_or(ts, |t| t.min(ts)));
+            agg.last_activity_at = Some(agg.last_activity_at.map_or(ts, |t| t.max(ts)));
+            if let Some(id) = agent_id.filter(|_| sidechain) {
+                agg.subagents.insert(id);
+            }
+            if !sidechain && cwd.is_some() {
+                agg.project_path = cwd;
+            }
+        }
+        Event::Assistant {
+            message_id,
+            model,
+            usage,
+            end_turn: _,
+            tool,
+        } => {
+            if model.starts_with('<') {
+                return; // locally generated (e.g. "<synthetic>"), no API usage
+            }
+            if let Some(tool) = &tool {
+                agg.last_action = Some(describe(tool, agg.project_path.as_deref()));
+            }
+            if !agg.line_sidechain {
+                agg.model = Some(model.clone());
+                agg.context_tokens = Some(usage.prompt_tokens());
+            }
+            // One response is written as one line per content block, each repeating its usage.
+            if !counted.insert(message_id) {
+                return;
+            }
+            agg.usage.add(&usage);
+            match (pricing.cost(&model, &usage), agg.line_ts) {
+                (Some(usd), Some(ts)) => agg.costs.push((ts, usd)),
+                (Some(_), None) => {}
+                (None, _) => agg.unpriced = true,
+            }
+            if let Some(ts) = agg.line_ts {
+                agg.output_samples.push_back((ts, usage.output));
+                while agg
+                    .output_samples
+                    .front()
+                    .is_some_and(|(t, _)| ts - *t > Duration::seconds(ACTIVITY_SECS * 2))
+                {
+                    agg.output_samples.pop_front();
+                }
+            }
+        }
+        Event::UserPrompt => {
+            if !agg.line_sidechain {
+                agg.error = None;
+            }
+        }
+        Event::ToolResult { is_error } => {
+            if agg.line_sidechain {
+                return; // a subagent's failed tool is its own business
+            }
+            agg.error = is_error.then(|| match &agg.last_action {
+                Some(a) => format!("Failed: {a}"),
+                None => "Tool call failed".to_owned(),
+            });
+        }
+        Event::ApiError {
+            message,
+            final_attempt,
+        } => {
+            if final_attempt && !agg.line_sidechain {
+                agg.error = Some(message);
+            }
+        }
+        Event::Compacted => agg.context_tokens = None,
+        Event::TurnEnd => {}
+        Event::ReportedCost { total_usd } => agg.reported_cost = Some(total_usd),
+    }
+}
+
+fn to_session(pricing: &Pricing, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
+    let since = a.last_activity_at.map(|t| now - t);
+    let status = match since {
+        Some(d) if d < RUNNING_FOR => Status::Running,
+        _ if a.error.is_some() => Status::Error,
+        Some(d) if d < DONE_AFTER => Status::Idle,
+        _ => Status::Done,
+    };
+    let context_pct = match (&a.model, a.context_tokens) {
+        (Some(m), Some(tokens)) => pricing
+            .context_window(m)
+            .map(|w| (tokens as f64 * 100.0 / w as f64).min(100.0)),
+        _ => None,
+    };
+    let cost = a.costs.iter().fold(0.0, |sum, (_, c)| sum + c); // f64 sum() starts at -0.0
+    Session {
+        id: id.to_owned(),
+        agent: "claude-code",
+        project_name: a.project_path.as_deref().map(last_segment),
+        project_path: a.project_path.clone(),
+        model_family: a.model.as_deref().and_then(model_family),
+        model: a.model.clone(),
+        status,
+        started_at: a.started_at,
+        last_activity_at: a.last_activity_at,
+        last_action: a.last_action.clone(),
+        cost_usd: (!a.unpriced).then_some(cost),
+        reported_cost_usd: a.reported_cost,
+        context_pct,
+        usage: a.usage,
+        activity: activity(&a.output_samples, now),
+        subagents: a.subagents.iter().cloned().collect(),
+        error: a.error.clone(),
+    }
+}
+
+/// Output tokens per second for each of the last 60 seconds, oldest first.
+fn activity(samples: &VecDeque<(DateTime<Utc>, u64)>, now: DateTime<Utc>) -> Vec<u32> {
+    let mut buckets = vec![0u32; ACTIVITY_SECS as usize];
+    for (ts, tokens) in samples {
+        let age = (now - *ts).num_seconds();
+        if (0..ACTIVITY_SECS).contains(&age) {
+            let i = (ACTIVITY_SECS - 1 - age) as usize;
+            buckets[i] = buckets[i].saturating_add(u32::try_from(*tokens).unwrap_or(u32::MAX));
+        }
+    }
+    buckets
+}
+
+/// "claude-opus-5-5" -> "Opus", "claude-3-5-sonnet-20241022" -> "Sonnet".
+pub fn model_family(model: &str) -> Option<String> {
+    let word = model
+        .strip_prefix("claude-")?
+        .split('-')
+        .find(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))?;
+    let mut chars = word.chars();
+    let first = chars.next()?.to_ascii_uppercase();
+    Some(std::iter::once(first).chain(chars).collect())
+}
+
+fn last_segment(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_owned()
+}
+
+fn relative<'a>(path: &'a str, cwd: Option<&str>) -> &'a str {
+    cwd.and_then(|c| path.strip_prefix(c))
+        .map(|p| p.trim_start_matches(['/', '\\']))
+        .filter(|p| !p.is_empty())
+        .unwrap_or(path)
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    let line = s.lines().next().unwrap_or("");
+    if line.chars().count() <= max {
+        line.to_owned()
+    } else {
+        format!("{}…", line.chars().take(max - 1).collect::<String>())
+    }
+}
+
+/// Short, human-readable description of a tool call, e.g. "Editing src/auth/jwt.ts".
+pub fn describe(t: &ToolCall, cwd: Option<&str>) -> String {
+    let file = t.file_path.as_deref().map(|p| relative(p, cwd));
+    match (t.name.as_str(), file, t.command.as_deref()) {
+        ("Bash" | "PowerShell", _, Some(cmd)) => format!("Running {}", truncate(cmd, 60)),
+        ("Bash" | "PowerShell", _, None) => "Running a command".to_owned(),
+        ("Edit" | "Write" | "MultiEdit" | "NotebookEdit", Some(f), _) => format!("Editing {f}"),
+        ("Read", Some(f), _) => format!("Reading {f}"),
+        ("Grep" | "Glob", _, _) => "Searching files".to_owned(),
+        ("Agent" | "Task", _, _) => "Running a subagent".to_owned(),
+        ("WebSearch" | "WebFetch", _, _) => "Searching the web".to_owned(),
+        (name, _, _) => match name.strip_prefix("mcp__") {
+            Some(rest) => format!("Using {}", rest.rsplit("__").next().unwrap_or(rest)),
+            None => format!("Using {name}"),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::Event::*;
+    use chrono::FixedOffset;
+
+    const PRICES: &str = r#"{ "models": { "claude-opus-5-5": { "input": 4, "output": 20, "cache_write_5m": 5, "cache_write_1h": 8, "cache_read": 0.2, "context_window": 1000000 } } }"#;
+
+    fn store() -> Store {
+        Store::new(Pricing::from_json(PRICES).unwrap())
+    }
+
+    fn t(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    fn seen(ts: &str) -> Event {
+        Seen {
+            ts: t(ts),
+            cwd: Some(r"C:\dev\api-refactor".into()),
+            sidechain: false,
+            agent_id: None,
+        }
+    }
+
+    fn assistant(id: &str, output: u64, tool: Option<ToolCall>) -> Event {
+        Assistant {
+            message_id: id.into(),
+            model: "claude-opus-5-5".into(),
+            usage: Usage {
+                input: 1000,
+                output,
+                ..Usage::default()
+            },
+            end_turn: false,
+            tool,
+        }
+    }
+
+    #[test]
+    fn usage_counts_once_per_message_id() {
+        let mut s = store();
+        // one response split into thinking, text and tool_use lines, all repeating usage
+        for _ in 0..3 {
+            s.apply(
+                "s1",
+                vec![seen("2026-12-30T10:00:00Z"), assistant("m1", 500, None)],
+            );
+        }
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:05Z"), assistant("m2", 500, None)],
+        );
+        let sess = s.session("s1", t("2026-12-30T10:00:06Z")).unwrap();
+        assert_eq!(sess.usage.output, 1000);
+        assert_eq!(sess.usage.input, 2000);
+        let expected = (2000.0 * 4.0 + 1000.0 * 20.0) / 1e6;
+        assert!((sess.cost_usd.unwrap() - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn resumed_session_does_not_pay_for_copied_history() {
+        let mut s = store();
+        s.apply(
+            "first",
+            vec![seen("2026-12-30T10:00:00Z"), assistant("m1", 500, None)],
+        );
+        s.apply(
+            "resumed",
+            vec![seen("2026-12-30T11:00:00Z"), assistant("m1", 500, None)],
+        );
+        s.apply(
+            "resumed",
+            vec![seen("2026-12-30T11:00:05Z"), assistant("m2", 100, None)],
+        );
+        let now = t("2026-12-30T11:00:06Z");
+        assert_eq!(s.session("first", now).unwrap().usage.output, 500);
+        assert_eq!(s.session("resumed", now).unwrap().usage.output, 100);
+    }
+
+    #[test]
+    fn status_follows_activity_and_errors() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:00Z"), assistant("m1", 10, None)],
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:00:10Z")).unwrap().status,
+            Status::Running
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:00:45Z")).unwrap().status,
+            Status::Idle
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:31:00Z")).unwrap().status,
+            Status::Done
+        );
+
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:01:00Z"), ToolResult { is_error: true }],
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:01:10Z")).unwrap().status,
+            Status::Running
+        );
+        let errored = s.session("s1", t("2026-12-30T10:02:00Z")).unwrap();
+        assert_eq!(errored.status, Status::Error);
+        assert!(errored.error.is_some());
+
+        s.apply("s1", vec![seen("2026-12-30T10:03:00Z"), UserPrompt]);
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:04:00Z")).unwrap().status,
+            Status::Idle
+        );
+    }
+
+    #[test]
+    fn retries_and_subagent_failures_do_not_mark_error() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:00Z"),
+                ApiError {
+                    message: "overloaded".into(),
+                    final_attempt: false,
+                },
+            ],
+        );
+        s.apply(
+            "s1",
+            vec![
+                Seen {
+                    ts: t("2026-12-30T10:00:01Z"),
+                    cwd: None,
+                    sidechain: true,
+                    agent_id: Some("a1".into()),
+                },
+                ToolResult { is_error: true },
+            ],
+        );
+        let sess = s.session("s1", t("2026-12-30T10:05:00Z")).unwrap();
+        assert_eq!(sess.status, Status::Idle);
+        assert_eq!(sess.subagents, vec!["a1".to_string()]);
+    }
+
+    #[test]
+    fn subagent_usage_adds_cost_but_not_context_or_model() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:00Z"), assistant("m1", 0, None)],
+        );
+        s.apply(
+            "s1",
+            vec![
+                Seen {
+                    ts: t("2026-12-30T10:00:01Z"),
+                    cwd: None,
+                    sidechain: true,
+                    agent_id: Some("a1".into()),
+                },
+                Assistant {
+                    message_id: "m2".into(),
+                    model: "claude-opus-5-5".into(),
+                    usage: Usage {
+                        input: 900_000,
+                        ..Usage::default()
+                    },
+                    end_turn: false,
+                    tool: None,
+                },
+            ],
+        );
+        let sess = s.session("s1", t("2026-12-30T10:00:02Z")).unwrap();
+        assert_eq!(sess.usage.input, 901_000);
+        assert!((sess.context_pct.unwrap() - 0.1).abs() < 1e-9);
+        assert_eq!(sess.project_name.as_deref(), Some("api-refactor"));
+        assert_eq!(sess.model_family.as_deref(), Some("Opus"));
+    }
+
+    #[test]
+    fn unknown_model_makes_cost_unknown_and_synthetic_is_ignored() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:00Z"),
+                Assistant {
+                    message_id: "x".into(),
+                    model: "<synthetic>".into(),
+                    usage: Usage::default(),
+                    end_turn: false,
+                    tool: None,
+                },
+            ],
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:00:01Z")).unwrap().cost_usd,
+            Some(0.0)
+        );
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:02Z"),
+                Assistant {
+                    message_id: "y".into(),
+                    model: "claude-new-9".into(),
+                    usage: Usage {
+                        output: 5,
+                        ..Usage::default()
+                    },
+                    end_turn: false,
+                    tool: None,
+                },
+            ],
+        );
+        assert_eq!(
+            s.session("s1", t("2026-12-30T10:00:03Z")).unwrap().cost_usd,
+            None
+        );
+    }
+
+    #[test]
+    fn snapshot_sorts_by_attention_and_buckets_spend_by_local_day() {
+        let mut s = store();
+        // IST is UTC+5:30. 2026-12-28 is a Monday.
+        s.apply(
+            "old",
+            vec![seen("2026-11-30T10:00:00Z"), assistant("o", 50_000, None)],
+        ); // last month
+        s.apply(
+            "mon",
+            vec![seen("2026-12-27T19:00:00Z"), assistant("w", 50_000, None)],
+        ); // Mon 00:30 IST
+        s.apply(
+            "err",
+            vec![
+                seen("2026-12-30T09:00:00Z"),
+                assistant("e", 50_000, None),
+                ToolResult { is_error: true },
+            ],
+        );
+        s.apply(
+            "run",
+            vec![seen("2026-12-30T09:59:50Z"), assistant("r", 50_000, None)],
+        );
+        let ist = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let now = t("2026-12-30T10:00:00Z").with_timezone(&ist);
+        let snap = s.snapshot(now, Duration::days(7));
+        let ids: Vec<_> = snap.sessions.iter().map(|x| x.id.as_str()).collect();
+        assert_eq!(ids, vec!["err", "run", "mon"]);
+        let one = (1000.0 * 4.0 + 50_000.0 * 20.0) / 1e6;
+        assert!((snap.totals.today_usd - 2.0 * one).abs() < 1e-9);
+        assert!((snap.totals.week_usd - 3.0 * one).abs() < 1e-9);
+        assert!((snap.totals.month_usd - 3.0 * one).abs() < 1e-9);
+        assert_eq!((snap.totals.running, snap.totals.errors), (1, 1));
+    }
+
+    #[test]
+    fn activity_line_buckets_last_minute() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:00Z"), assistant("m1", 120, None)],
+        );
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:59Z"), assistant("m2", 30, None)],
+        );
+        let a = s.session("s1", t("2026-12-30T10:01:00Z")).unwrap().activity;
+        assert_eq!(a.len(), 60);
+        assert_eq!(a[58], 30); // 1 s old; a[59] is the current second
+        assert_eq!(a[0], 0); // 60 s old, outside the window
+        assert_eq!(a.iter().sum::<u32>(), 30);
+    }
+
+    #[test]
+    fn helpers() {
+        assert_eq!(model_family("claude-opus-5-5").as_deref(), Some("Opus"));
+        assert_eq!(
+            model_family("claude-3-5-sonnet-20241022").as_deref(),
+            Some("Sonnet")
+        );
+        assert_eq!(model_family("<synthetic>"), None);
+        assert_eq!(last_segment("/Users/me/dev/api/"), "api");
+        let edit = ToolCall {
+            name: "Edit".into(),
+            command: None,
+            file_path: Some(r"C:\dev\api\src\x.ts".into()),
+        };
+        assert_eq!(describe(&edit, Some(r"C:\dev\api")), r"Editing src\x.ts");
+        let bash = ToolCall {
+            name: "Bash".into(),
+            command: Some("vitest webhooks.spec.ts\nsecond line".into()),
+            file_path: None,
+        };
+        assert_eq!(describe(&bash, None), "Running vitest webhooks.spec.ts");
+        let mcp = ToolCall {
+            name: "mcp__0b3f__list_projects".into(),
+            command: None,
+            file_path: None,
+        };
+        assert_eq!(describe(&mcp, None), "Using list_projects");
+    }
+}
