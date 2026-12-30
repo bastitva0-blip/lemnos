@@ -30,3 +30,66 @@ body {
   line-height: 18px;
   -webkit-font-smoothing: antialiased;
 }
+
+/* The waiting card is the one inverted element: it takes the opposite theme's tokens,
+   so buttons and command blocks inside it flip without variants. */
+[data-theme='light'] .inverted,
+:root:not([data-theme]) .inverted {
+  --bg: #000000;
+  --surface-1: #0a0a0a;
+  --surface-2: #141414;
+  --surface-3: #1f1f1f;
+  --hairline: #2a2a2a;
+  --text: #ffffff;
+  --text-2: #8a8a8a;
+  --text-3: #6b6b6b;
+}
+[data-theme='dark'] .inverted {
+  --bg: #ffffff;
+  --surface-1: #fafafa;
+  --surface-2: #f2f2f2;
+  --surface-3: #e8e8e8;
+  --hairline: #e0e0e0;
+  --text: #000000;
+  --text-2: #616161;
+  --text-3: #808080;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .inverted {
+    --bg: #ffffff;
+    --surface-1: #fafafa;
+    --surface-2: #f2f2f2;
+    --surface-3: #e8e8e8;
+    --hairline: #e0e0e0;
+    --text: #000000;
+    --text-2: #616161;
+    --text-3: #808080;
+  }
+}
+.inverted {
+  background: var(--bg);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.animate-pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-dot {
+    animation: none;
+  }
+}

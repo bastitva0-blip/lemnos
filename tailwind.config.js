@@ -18,7 +18,8 @@ export default {
     },
     fontFamily: {
       sans: ['Inter Tight', '-apple-system', 'system-ui', 'sans-serif'],
-      mono: ['Geist Mono', 'JetBrains Mono', 'ui-monospace', 'monospace'],
+      // System symbol fonts last: they supply key glyphs such as ⎋ that Geist Mono lacks.
+      mono: ['Geist Mono', 'JetBrains Mono', 'ui-monospace', '-apple-system', 'Segoe UI Symbol', 'monospace'],
     },
     borderRadius: { none: '0', sm: '4px', md: '6px', lg: '8px', full: '9999px' },
     // Type ramp: [size, { lineHeight, letterSpacing? }]
