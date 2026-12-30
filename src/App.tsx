@@ -1,8 +1,10 @@
 import { sessions, totals } from './fixtures/sessions';
-import { useFixtures } from './lib/devFlags';
+import { showDebug, useFixtures } from './lib/devFlags';
+import DebugView from './DebugView';
 
 // Placeholder shell until the real screens land.
 export default function App() {
+  if (showDebug) return <DebugView />;
   return (
     <main className="flex h-full flex-col items-center justify-center gap-2 bg-bg text-fg">
       <h1 className="text-title font-medium tracking-[-0.02em]">lemnos</h1>
