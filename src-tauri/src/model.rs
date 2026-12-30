@@ -98,6 +98,10 @@ pub struct DebugInfo {
     pub files: usize,
     pub lines: u64,
     pub skipped_lines: u64,
+    /// Roots that do not exist (Claude Code not installed or never run).
+    pub missing_roots: Vec<String>,
+    /// Folders that could not be read, e.g. permission denied.
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -106,4 +110,34 @@ pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub totals: Totals,
     pub debug: DebugInfo,
+}
+
+/// One user prompt and everything the agent did for it.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    pub index: u32,
+    pub started_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<DateTime<Utc>>,
+    /// Tool calls in order, as short descriptions. Capped per turn.
+    pub actions: Vec<String>,
+    pub cost_usd: f64,
+    pub output_tokens: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    pub id: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetail {
+    pub session: Session,
+    /// Most recent turns, oldest first.
+    pub turns: Vec<Turn>,
+    pub subagents: Vec<Subagent>,
 }

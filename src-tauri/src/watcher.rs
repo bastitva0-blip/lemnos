@@ -1,6 +1,6 @@
 //! Initial scan of transcript files, then live tailing as they grow.
 
-use crate::model::{Session, Snapshot};
+use crate::model::{SessionDetail, Snapshot};
 use crate::parser::{AgentSource, SessionCtx};
 use crate::paths::session_key;
 use crate::store::Store;
@@ -80,6 +80,8 @@ impl Tailer {
 struct Inner {
     store: Store,
     tailer: Tailer,
+    /// Folders the last scan could not read.
+    unreadable: Vec<String>,
 }
 
 /// Owns the store, the tailer and the file watcher for one agent source.
@@ -101,6 +103,7 @@ impl Engine {
             inner: Mutex::new(Inner {
                 store,
                 tailer: Tailer::default(),
+                unreadable: Vec::new(),
             }),
             watcher: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -123,15 +126,17 @@ impl Engine {
         let since: SystemTime = (now - LIST_WINDOW).min(month_start).into();
 
         let mut files = Vec::new();
+        let mut unreadable = Vec::new();
         for root in &self.roots {
-            collect_jsonl(root, &mut files);
+            collect_jsonl(root, &mut files, &mut unreadable);
         }
         // Oldest first, so a session that was resumed elsewhere keeps the cost of its history.
         files.sort_by_cached_key(|(_, p)| fs::metadata(p).and_then(|m| m.modified()).ok());
         let mut inner = self.lock();
         inner.store.clear();
         inner.tailer = Tailer::default();
-        let Inner { store, tailer } = &mut *inner;
+        inner.unreadable = unreadable;
+        let Inner { store, tailer, .. } = &mut *inner;
         for (root, path) in files {
             let recent = fs::metadata(&path)
                 .and_then(|m| m.modified())
@@ -147,7 +152,7 @@ impl Engine {
     pub fn on_paths(&self, paths: &[PathBuf]) {
         let now = Utc::now();
         let mut inner = self.lock();
-        let Inner { store, tailer } = &mut *inner;
+        let Inner { store, tailer, .. } = &mut *inner;
         let mut changed = false;
         for path in paths {
             if let Some(root) = self.roots.iter().find(|r| path.starts_with(r))
@@ -190,11 +195,18 @@ impl Engine {
         snap.debug.roots = self.roots.iter().map(|r| r.display().to_string()).collect();
         snap.debug.files = inner.tailer.file_count();
         snap.debug.skipped_lines = inner.tailer.skipped_lines();
+        snap.debug.missing_roots = self
+            .roots
+            .iter()
+            .filter(|r| !r.exists())
+            .map(|r| r.display().to_string())
+            .collect();
+        snap.debug.unreadable = inner.unreadable.clone();
         snap
     }
 
-    pub fn session(&self, id: &str) -> Option<Session> {
-        self.lock().store.session(id, Utc::now())
+    pub fn detail(&self, id: &str) -> Option<SessionDetail> {
+        self.lock().store.detail(id, Utc::now())
     }
 }
 
@@ -216,11 +228,19 @@ fn ingest(
     Some(key)
 }
 
-fn collect_jsonl(root: &Path, out: &mut Vec<(PathBuf, PathBuf)>) {
+fn collect_jsonl(root: &Path, out: &mut Vec<(PathBuf, PathBuf)>, unreadable: &mut Vec<String>) {
+    if !root.exists() {
+        return;
+    }
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // removed mid-scan
+            Err(_) => {
+                unreadable.push(dir.display().to_string());
+                continue;
+            }
         };
         for entry in entries.flatten() {
             let path = entry.path();

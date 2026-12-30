@@ -1,16 +1,20 @@
 //! In-memory session state built from parser events, plus derived status and totals.
 
-use crate::model::{DebugInfo, Session, Snapshot, Status, Totals, Usage};
+use crate::model::{
+    DebugInfo, Session, SessionDetail, Snapshot, Status, Subagent, Totals, Turn, Usage,
+};
 use crate::parser::{Event, ToolCall};
 use crate::pricing::Pricing;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// No new line for this long and the session is no longer "running".
 pub const RUNNING_FOR: Duration = Duration::seconds(30);
 /// No new line for this long and an idle session counts as "done".
 pub const DONE_AFTER: Duration = Duration::minutes(30);
 const ACTIVITY_SECS: i64 = 60;
+const MAX_TURNS: usize = 500;
+const MAX_ACTIONS_PER_TURN: usize = 30;
 
 #[derive(Default)]
 struct Agg {
@@ -28,9 +32,31 @@ struct Agg {
     error: Option<String>,
     output_samples: VecDeque<(DateTime<Utc>, u64)>,
     subagents: BTreeSet<String>,
+    subagent_costs: BTreeMap<String, f64>,
+    turns: VecDeque<Turn>,
     // context of the line being applied
     line_ts: Option<DateTime<Utc>>,
     line_sidechain: bool,
+    line_agent: Option<String>,
+}
+
+impl Agg {
+    /// The turn in progress. Transcripts that start mid-session get an implicit first turn.
+    fn turn(&mut self) -> &mut Turn {
+        if self.turns.is_empty() {
+            self.turns.push_back(Turn {
+                index: 1,
+                started_at: self.line_ts,
+                ..Turn::default()
+            });
+        }
+        self.turns.back_mut().expect("just ensured a turn")
+    }
+
+    fn set_error(&mut self, message: String) {
+        self.turn().error = Some(message.clone());
+        self.error = Some(message);
+    }
 }
 
 pub struct Store {
@@ -64,8 +90,13 @@ impl Store {
         let agg = self.sessions.entry(key.to_owned()).or_default();
         agg.line_ts = None;
         agg.line_sidechain = false;
+        agg.line_agent = None;
         for ev in events {
             apply_event(&self.pricing, &mut self.counted_messages, agg, ev);
+        }
+        // After the events, so a prompt line extends the turn it starts, not the previous one.
+        if let (Some(ts), Some(turn)) = (agg.line_ts, agg.turns.back_mut()) {
+            turn.ended_at = Some(turn.ended_at.map_or(ts, |e| e.max(ts)));
         }
     }
 
@@ -79,6 +110,22 @@ impl Store {
         self.sessions
             .get(id)
             .map(|a| to_session(&self.pricing, id, a, now))
+    }
+
+    pub fn detail(&self, id: &str, now: DateTime<Utc>) -> Option<SessionDetail> {
+        let a = self.sessions.get(id)?;
+        Some(SessionDetail {
+            session: to_session(&self.pricing, id, a, now),
+            turns: a.turns.iter().cloned().collect(),
+            subagents: a
+                .subagents
+                .iter()
+                .map(|id| Subagent {
+                    id: id.clone(),
+                    cost_usd: a.subagent_costs.get(id).copied().unwrap_or(0.0),
+                })
+                .collect(),
+        })
     }
 
     /// Sessions active within `window`, sorted by attention, plus spend totals for the
@@ -149,6 +196,7 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
         } => {
             agg.line_ts = Some(ts);
             agg.line_sidechain = sidechain;
+            agg.line_agent = agent_id.clone().filter(|_| sidechain);
             agg.started_at = Some(agg.started_at.map_or(ts, |t| t.min(ts)));
             agg.last_activity_at = Some(agg.last_activity_at.map_or(ts, |t| t.max(ts)));
             if let Some(id) = agent_id.filter(|_| sidechain) {
@@ -169,7 +217,16 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                 return; // locally generated (e.g. "<synthetic>"), no API usage
             }
             if let Some(tool) = &tool {
-                agg.last_action = Some(describe(tool, agg.project_path.as_deref()));
+                let action = describe(tool, agg.project_path.as_deref());
+                if !agg.line_sidechain {
+                    let turn = agg.turn();
+                    if turn.actions.last() != Some(&action)
+                        && turn.actions.len() < MAX_ACTIONS_PER_TURN
+                    {
+                        turn.actions.push(action.clone());
+                    }
+                }
+                agg.last_action = Some(action);
             }
             if !agg.line_sidechain {
                 agg.model = Some(model.clone());
@@ -180,9 +237,17 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                 return;
             }
             agg.usage.add(&usage);
+            agg.turn().output_tokens += usage.output;
             match (pricing.cost(&model, &usage), agg.line_ts) {
-                (Some(usd), Some(ts)) => agg.costs.push((ts, usd)),
-                (Some(_), None) => {}
+                (Some(usd), ts) => {
+                    if let Some(ts) = ts {
+                        agg.costs.push((ts, usd));
+                    }
+                    agg.turn().cost_usd += usd;
+                    if let Some(id) = agg.line_agent.clone() {
+                        *agg.subagent_costs.entry(id).or_default() += usd;
+                    }
+                }
                 (None, _) => agg.unpriced = true,
             }
             if let Some(ts) = agg.line_ts {
@@ -199,23 +264,38 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
         Event::UserPrompt => {
             if !agg.line_sidechain {
                 agg.error = None;
+                let index = agg.turns.back().map_or(1, |t| t.index + 1);
+                agg.turns.push_back(Turn {
+                    index,
+                    started_at: agg.line_ts,
+                    ended_at: agg.line_ts,
+                    ..Turn::default()
+                });
+                if agg.turns.len() > MAX_TURNS {
+                    agg.turns.pop_front();
+                }
             }
         }
         Event::ToolResult { is_error } => {
             if agg.line_sidechain {
                 return; // a subagent's failed tool is its own business
             }
-            agg.error = is_error.then(|| match &agg.last_action {
-                Some(a) => format!("Failed: {a}"),
-                None => "Tool call failed".to_owned(),
-            });
+            if is_error {
+                let message = match &agg.last_action {
+                    Some(a) => format!("Failed: {a}"),
+                    None => "Tool call failed".to_owned(),
+                };
+                agg.set_error(message);
+            } else {
+                agg.error = None;
+            }
         }
         Event::ApiError {
             message,
             final_attempt,
         } => {
             if final_attempt && !agg.line_sidechain {
-                agg.error = Some(message);
+                agg.set_error(message);
             }
         }
         Event::Compacted => agg.context_tokens = None,
@@ -404,6 +484,59 @@ mod tests {
         let now = t("2026-12-30T11:00:06Z");
         assert_eq!(s.session("first", now).unwrap().usage.output, 500);
         assert_eq!(s.session("resumed", now).unwrap().usage.output, 100);
+    }
+
+    #[test]
+    fn turns_collect_actions_cost_and_errors_and_subagents_get_their_cost() {
+        let mut s = store();
+        let bash = |c: &str| ToolCall {
+            name: "Bash".into(),
+            command: Some(c.into()),
+            file_path: None,
+        };
+        s.apply("s1", vec![seen("2026-12-30T10:00:00Z"), UserPrompt]);
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:01Z"),
+                assistant("m1", 100, Some(bash("npm test"))),
+            ],
+        );
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:01Z"),
+                assistant("m1", 100, Some(bash("npm test"))),
+            ],
+        );
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:02Z"), ToolResult { is_error: true }],
+        );
+        s.apply(
+            "s1",
+            vec![
+                Seen {
+                    ts: t("2026-12-30T10:00:03Z"),
+                    cwd: None,
+                    sidechain: true,
+                    agent_id: Some("a1".into()),
+                },
+                assistant("m2", 50, None),
+            ],
+        );
+        s.apply("s1", vec![seen("2026-12-30T10:01:00Z"), UserPrompt]);
+        let d = s.detail("s1", t("2026-12-30T10:02:00Z")).unwrap();
+        assert_eq!(d.turns.len(), 2);
+        let first = &d.turns[0];
+        assert_eq!(first.actions, vec!["Running npm test".to_string()]);
+        assert_eq!(first.output_tokens, 150);
+        assert!(first.error.is_some());
+        assert_eq!(first.ended_at, Some(t("2026-12-30T10:00:03Z"))); // includes subagent time
+        let sub_cost = (1000.0 * 4.0 + 50.0 * 20.0) / 1e6;
+        assert!((d.subagents[0].cost_usd - sub_cost).abs() < 1e-12);
+        assert!((first.cost_usd - d.session.cost_usd.unwrap()).abs() < 1e-12);
+        assert_eq!(d.turns[1].index, 2);
     }
 
     #[test]
