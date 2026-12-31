@@ -40,12 +40,17 @@ pub enum Open<'a> {
 
 /// Same web view settings for every window (WebView2 requires one set per process). The GPU
 /// process is turned off: it held about 90 MB at idle, and these flat screens draw fine without.
+/// Background networking is turned off too: the web view only loads the app's own files, so it
+/// has no reason to reach the internet on its own (updates, reporting, hint lists).
 fn webview<'a>(app: &'a AppHandle, label: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let b = WebviewWindowBuilder::new(app, label, WebviewUrl::default());
     #[cfg(windows)]
-    let b = b.additional_browser_args(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu",
-    );
+    let b = b.additional_browser_args(concat!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,",
+        "OptimizationHints,AutofillServerCommunication,MediaRouter,Translate ",
+        "--disable-gpu --disable-background-networking --disable-component-update ",
+        "--disable-domain-reliability --disable-sync --no-pings --disable-breakpad",
+    ));
     b
 }
 

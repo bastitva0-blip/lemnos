@@ -56,7 +56,7 @@ Claude Code can call a program before it asks you for permission (a `PermissionR
 
 Lemnos runs entirely on your machine. It only reads your agents' local session files. It sends no telemetry and has no account.
 
-The only network call is the optional phone alert through [ntfy](https://ntfy.sh). It is off until you turn it on in Settings, and goes only to the server you choose (ntfy.sh by default), using the system's own `curl`. Anyone who knows your topic can read those alerts, so Lemnos starts with a long random one. Alerts carry the action and a shortened command, never file contents, with likely secrets hidden. The app window itself makes no network requests: its content security policy allows no outside hosts.
+The only network call is the optional phone alert through [ntfy](https://ntfy.sh). It is off until you turn it on in Settings, and goes only to the server you choose (ntfy.sh by default), using the system's own `curl`. Anyone who knows your topic can read those alerts, so Lemnos starts with a long random one. Alerts carry the action and a shortened command, never file contents, with likely secrets hidden. The app window itself makes no network requests: its content security policy allows no outside hosts. On Windows the window is drawn by Microsoft's WebView2, which is part of Windows and may contact Microsoft for its own services; Lemnos turns off the background networking it can (updates, reporting, hint lists), but a connection to Microsoft from WebView2 can still appear in a network monitor. It carries nothing from Lemnos.
 
 ## Alerts
 
