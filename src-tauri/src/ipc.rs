@@ -5,6 +5,7 @@ use crate::hook_protocol::Reply;
 use crate::hook_server::{Auto, HookServer, Outcome, Request, ServerEvent, Source, UserInput};
 use crate::hooks_installer::{self, Plan, Status as HookStatus};
 use crate::model::{SessionDetail, Snapshot};
+use crate::past::{PastSession, PastSessions};
 use crate::patterns::{self, Pattern, Patterns};
 use crate::prefs::Prefs;
 use crate::watcher::Engine;
@@ -49,6 +50,7 @@ pub struct Approvals {
     history: Mutex<History>,
     prefs: Mutex<Prefs>,
     prefs_file: Option<PathBuf>,
+    past: Mutex<PastSessions>,
     /// Re-read at start and after the hook is installed or removed.
     hook_installed: std::sync::atomic::AtomicBool,
 }
@@ -67,11 +69,19 @@ impl Approvals {
     }
 
     /// On quit: requests still waiting fall back to the agent's own prompt.
-    pub fn close(&self) {
+    pub fn close(&self, engine: &Engine) {
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());
         for r in &pending {
             self.record(r, Outcome::NoDecision, Source::AppClosed);
         }
+        self.index(engine);
+    }
+
+    /// Copies every session the engine has read into Lemnos's own index and saves it.
+    fn index(&self, engine: &Engine) {
+        let mut past = self.past.lock().unwrap();
+        past.merge(engine.all_sessions());
+        let _ = past.save();
     }
 
     /// Starts the hook server. If it cannot start, approvals stay off and hooks fall through.
@@ -129,6 +139,11 @@ impl Approvals {
                 history: Mutex::new(file("history.json").map(History::load).unwrap_or_default()),
                 prefs: Mutex::new(prefs),
                 prefs_file,
+                past: Mutex::new(
+                    file("sessions.json")
+                        .map(PastSessions::load)
+                        .unwrap_or_default(),
+                ),
                 hook_installed: Default::default(),
             }
         });
@@ -270,6 +285,50 @@ fn prefs_changed(app: &AppHandle, p: &Prefs) {
     let _ = app.emit("prefs:update", p);
 }
 
+/// Shows one alert as a desktop notification. A click opens its session (see below).
+fn notify(app: &AppHandle, alert: &crate::alerts::Alert) {
+    use tauri_plugin_notification::NotificationExt;
+    let mut n = app
+        .notification()
+        .builder()
+        .title(&alert.title)
+        .body(&alert.body);
+    if let Some(id) = &alert.session_id {
+        n = n.extra("sessionId", id);
+    }
+    let _ = n.show();
+}
+
+/// A click on a notification opens its session's detail, which shows the approval; without a
+/// session (a daily budget alert) it opens the oldest waiting approval, or just the window.
+pub fn on_notification_click(app: &AppHandle) {
+    use tauri::Manager;
+    use tauri_plugin_notification::NotificationExt;
+    let handle = app.clone();
+    let _ = app.notification().on_action(move |a| {
+        if a.action_id() != "tap" {
+            return;
+        }
+        let session = a
+            .notification()
+            .and_then(|n| n.extra().get("sessionId"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                let approvals = handle.state::<Arc<Approvals>>();
+                let pending = approvals.pending.lock().unwrap();
+                pending
+                    .iter()
+                    .min_by_key(|r| r.received_at)
+                    .and_then(|r| r.session_id.clone())
+            });
+        crate::windows::show_main(&handle);
+        if let Some(id) = session {
+            let _ = tauri::Emitter::emit_to(&handle, crate::windows::MAIN, "open-session", id);
+        }
+    });
+}
+
 /// The tray's "Pause alerts" item.
 pub fn toggle_pause(app: &AppHandle) {
     use tauri::Manager;
@@ -312,6 +371,73 @@ pub async fn approval_history(
         .iter()
         .cloned()
         .collect())
+}
+
+#[tauri::command]
+pub async fn past_sessions(
+    engine: State<'_, Arc<Engine>>,
+    approvals: State<'_, Arc<Approvals>>,
+) -> Result<Vec<PastSession>, ()> {
+    approvals.index(&engine);
+    Ok(approvals.past.lock().unwrap().list())
+}
+
+/// A session's detail from the logs, reading its transcript again if the scan skipped it.
+/// `None` when the agent has deleted the transcript.
+#[tauri::command]
+pub async fn past_session_detail(
+    engine: State<'_, Arc<Engine>>,
+    approvals: State<'_, Arc<Approvals>>,
+    id: String,
+) -> Result<Option<SessionDetail>, ()> {
+    if let Some(d) = engine.detail(&id) {
+        return Ok(Some(d));
+    }
+    let path = approvals.past.lock().unwrap().transcript(&id);
+    Ok(path
+        .filter(|p| engine.load_transcript(p))
+        .and_then(|_| engine.detail(&id)))
+}
+
+/// Shows a desktop notification about the most recent session; clicking it should open that
+/// session. Pausing doesn't apply, since the user asked for it.
+#[tauri::command]
+pub async fn test_notification(app: AppHandle, engine: State<'_, Arc<Engine>>) -> Result<(), ()> {
+    let newest = engine
+        .snapshot()
+        .sessions
+        .into_iter()
+        .max_by_key(|s| s.last_activity_at);
+    let title = newest
+        .as_ref()
+        .and_then(|s| s.title.clone())
+        .unwrap_or_else(|| "Lemnos".into());
+    notify(
+        &app,
+        &crate::alerts::Alert {
+            kind: crate::alerts::AlertKind::Finished,
+            title: "Lemnos test".into(),
+            body: crate::alerts::mask_secrets(&format!("Click to open: {title}")),
+            session_id: newest.map(|s| s.id),
+        },
+    );
+    Ok(())
+}
+
+/// Sends a test alert to the ntfy settings given, saved or not; pausing doesn't apply.
+#[tauri::command]
+pub async fn ntfy_test(ntfy: crate::prefs::Ntfy) -> Result<(), String> {
+    let n = Prefs {
+        ntfy,
+        ..Prefs::default()
+    }
+    .normalized()
+    .ntfy;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::ntfy::send(&n, "Lemnos test", "Phone alerts from Lemnos are working.")
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -468,12 +594,16 @@ pub async fn hooks_apply(
 /// Scans, starts watching, and pushes `sessions:update` to the UI: right away when state
 /// changes (at most 4 times a second) and once a second otherwise, so statuses and
 /// activity lines age even when no file changes.
+/// How often the session index is refreshed and saved while the app runs.
+const INDEX_EVERY: Duration = Duration::from_secs(30);
+
 pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
     std::thread::spawn(move || {
         engine.scan();
         engine.watch();
         let mut last = Instant::now() - Duration::from_secs(1);
         let mut alerter = crate::alerts::Alerter::default();
+        let mut last_index = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let changed = engine.dirty.swap(false, Ordering::AcqRel);
@@ -491,8 +621,17 @@ pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
                     now.date_naive(),
                     minute,
                 ) {
-                    // shortcut: alerts reach the app windows only; desktop notifications need a notification library, pending a decision.
+                    notify(&app, &alert);
+                    let prefs = approvals.prefs();
+                    if prefs.ntfy.enabled {
+                        let (title, body) = (alert.title.clone(), alert.body.clone());
+                        std::thread::spawn(move || crate::ntfy::send(&prefs.ntfy, &title, &body));
+                    }
                     let _ = app.emit("alert", alert);
+                }
+                if last_index.elapsed() >= INDEX_EVERY {
+                    approvals.index(&engine);
+                    last_index = Instant::now();
                 }
                 let _ = app.emit("sessions:update", snapshot);
                 last = Instant::now();

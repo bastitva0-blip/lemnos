@@ -1,6 +1,6 @@
 //! Initial scan of transcript files, then live tailing as they grow.
 
-use crate::model::{SessionDetail, Snapshot};
+use crate::model::{Session, SessionDetail, Snapshot};
 use crate::parser::{AgentSource, SessionCtx};
 use crate::paths::session_key;
 use crate::store::Store;
@@ -82,6 +82,8 @@ struct Inner {
     tailer: Tailer,
     /// Folders the last scan could not read.
     unreadable: Vec<String>,
+    /// Each session's own transcript file (not its subagents'), for the history index.
+    transcripts: HashMap<String, PathBuf>,
 }
 
 /// Owns the store, the tailer and the file watcher for one agent source.
@@ -105,6 +107,7 @@ impl Engine {
                 store,
                 tailer: Tailer::default(),
                 unreadable: Vec::new(),
+                transcripts: HashMap::new(),
             }),
             watcher: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -137,13 +140,18 @@ impl Engine {
         inner.store.clear();
         inner.tailer = Tailer::default();
         inner.unreadable = unreadable;
-        let Inner { store, tailer, .. } = &mut *inner;
+        let Inner {
+            store,
+            tailer,
+            transcripts,
+            ..
+        } = &mut *inner;
         for (root, path) in files {
             let recent = fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .is_ok_and(|t| t >= since);
-            if recent {
-                ingest(self.source.as_ref(), store, tailer, &root, &path);
+            if recent && let Some(key) = ingest(self.source.as_ref(), store, tailer, &root, &path) {
+                note_transcript(transcripts, key, &path);
             }
         }
         self.dirty.store(true, Ordering::Release);
@@ -153,13 +161,19 @@ impl Engine {
     pub fn on_paths(&self, paths: &[PathBuf]) {
         let now = Utc::now();
         let mut inner = self.lock();
-        let Inner { store, tailer, .. } = &mut *inner;
+        let Inner {
+            store,
+            tailer,
+            transcripts,
+            ..
+        } = &mut *inner;
         let mut changed = false;
         for path in paths {
             if let Some(root) = self.roots.iter().find(|r| path.starts_with(r))
                 && let Some(key) = ingest(self.source.as_ref(), store, tailer, root, path)
             {
                 store.touch(&key, now);
+                note_transcript(transcripts, key, path);
                 changed = true;
             }
         }
@@ -209,6 +223,45 @@ impl Engine {
     pub fn detail(&self, id: &str) -> Option<SessionDetail> {
         self.lock().store.detail(id, Utc::now())
     }
+
+    /// Every session read so far, however old, with its transcript file when known.
+    pub fn all_sessions(&self) -> Vec<(Session, Option<PathBuf>)> {
+        let inner = self.lock();
+        inner
+            .store
+            .all_sessions(Utc::now())
+            .into_iter()
+            .map(|s| {
+                let path = inner.transcripts.get(&s.id).cloned();
+                (s, path)
+            })
+            .collect()
+    }
+
+    /// Reads an older transcript that the scan skipped, so its detail can be shown.
+    /// Returns false when the file is gone or outside the agent's log folders.
+    pub fn load_transcript(&self, path: &Path) -> bool {
+        let Some(root) = self.roots.iter().find(|r| path.starts_with(r)) else {
+            return false;
+        };
+        if !path.is_file() {
+            return false;
+        }
+        let mut inner = self.lock();
+        let Inner {
+            store,
+            tailer,
+            transcripts,
+            ..
+        } = &mut *inner;
+        match ingest(self.source.as_ref(), store, tailer, root, path) {
+            Some(key) => {
+                note_transcript(transcripts, key, path);
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 /// Parses new lines of one transcript into the store. Returns the session key if the
@@ -227,6 +280,16 @@ fn ingest(
         store.apply(&key, events);
     });
     Some(key)
+}
+
+/// Remembers the file named after the session itself; subagent files share the session key.
+fn note_transcript(map: &mut HashMap<String, PathBuf>, key: String, path: &Path) {
+    let own = path
+        .file_stem()
+        .is_some_and(|s| key.ends_with(&*s.to_string_lossy()));
+    if own {
+        map.insert(key, path.to_path_buf());
+    }
 }
 
 fn collect_jsonl(root: &Path, out: &mut Vec<(PathBuf, PathBuf)>, unreadable: &mut Vec<String>) {

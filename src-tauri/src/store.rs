@@ -130,6 +130,14 @@ impl Store {
         self.sessions.get(id).map(|a| to_session(self, id, a, now))
     }
 
+    /// Every session read so far, with no time window.
+    pub fn all_sessions(&self, now: DateTime<Utc>) -> Vec<Session> {
+        self.sessions
+            .iter()
+            .map(|(id, a)| to_session(self, id, a, now))
+            .collect()
+    }
+
     pub fn detail(&self, id: &str, now: DateTime<Utc>) -> Option<SessionDetail> {
         let a = self.sessions.get(id)?;
         Some(SessionDetail {

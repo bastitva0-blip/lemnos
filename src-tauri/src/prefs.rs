@@ -56,6 +56,37 @@ pub struct Prefs {
     pub warn_pct: u8,
     /// Deny new permission requests once a cap is reached. Off unless the user turns it on.
     pub auto_deny_at_cap: bool,
+    /// Phone alerts through an ntfy server. The only network use in Lemnos, off by default.
+    pub ntfy: Ntfy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ntfy {
+    pub enabled: bool,
+    pub server: String,
+    /// Anyone who knows the topic can read the alerts, so it starts long and random.
+    pub topic: String,
+}
+
+impl Default for Ntfy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server: "https://ntfy.sh".into(),
+            topic: random_topic(),
+        }
+    }
+}
+
+/// "lemnos-" and 24 random hex characters.
+pub fn random_topic() -> String {
+    let mut b = [0u8; 12];
+    let _ = getrandom::fill(&mut b);
+    format!(
+        "lemnos-{}",
+        b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+    )
 }
 
 impl Default for Prefs {
@@ -70,6 +101,7 @@ impl Default for Prefs {
             session_cap_usd: None,
             warn_pct: 80,
             auto_deny_at_cap: false,
+            ntfy: Ntfy::default(),
         }
     }
 }
@@ -85,6 +117,20 @@ impl Prefs {
         self.quiet_hours = self
             .quiet_hours
             .filter(|q| q.start < 1440 && q.end < 1440 && q.start != q.end);
+        self.ntfy.server = self.ntfy.server.trim().trim_end_matches('/').to_owned();
+        if !self.ntfy.server.starts_with("https://") {
+            self.ntfy.server = Ntfy::default().server;
+        }
+        self.ntfy.topic = self
+            .ntfy
+            .topic
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(64)
+            .collect();
+        if self.ntfy.topic.is_empty() {
+            self.ntfy.topic = random_topic();
+        }
         self
     }
 
@@ -201,6 +247,23 @@ mod tests {
             None,
             "unpriced session is not denied"
         );
+    }
+
+    #[test]
+    fn ntfy_defaults_to_a_long_random_topic_and_https_only() {
+        let a = Prefs::default().ntfy;
+        assert_eq!((a.enabled, a.server.as_str()), (false, "https://ntfy.sh"));
+        assert!(a.topic.starts_with("lemnos-") && a.topic.len() == 31);
+        assert_ne!(a.topic, Prefs::default().ntfy.topic);
+        let mut p = Prefs::default();
+        p.ntfy.server = "http://plain.example/".into();
+        p.ntfy.topic = "my topic/../x".into();
+        let p = p.normalized();
+        assert_eq!(p.ntfy.server, "https://ntfy.sh", "plain http is refused");
+        assert_eq!(p.ntfy.topic, "mytopicx");
+        let mut q = Prefs::default();
+        q.ntfy.server = "https://ntfy.example.org/".into();
+        assert_eq!(q.normalized().ntfy.server, "https://ntfy.example.org");
     }
 
     #[test]

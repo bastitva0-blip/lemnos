@@ -6,7 +6,9 @@ pub mod hook_server;
 pub mod hooks_installer;
 pub mod humanize;
 pub mod model;
+pub mod ntfy;
 pub mod parser;
+pub mod past;
 pub mod paths;
 pub mod patterns;
 pub mod prefs;
@@ -31,6 +33,7 @@ const HIDDEN_ARG: &str = "--hidden";
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -56,6 +59,7 @@ pub fn run() {
             app.manage(engine.clone());
             let approvals = ipc::Approvals::start(engine.clone(), app.path().app_config_dir().ok());
             windows::set_pause_checked(app.handle(), approvals.prefs().pause_alerts);
+            ipc::on_notification_click(app.handle());
             app.manage(approvals.clone());
             ipc::start(app.handle().clone(), engine, approvals);
             Ok(())
@@ -70,6 +74,10 @@ pub fn run() {
             ipc::remove_pattern,
             ipc::approval_history,
             ipc::clear_history,
+            ipc::past_sessions,
+            ipc::past_session_detail,
+            ipc::ntfy_test,
+            ipc::test_notification,
             ipc::get_prefs,
             ipc::set_prefs,
             ipc::hooks_status,
@@ -86,8 +94,11 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                if let Some(a) = app.try_state::<std::sync::Arc<ipc::Approvals>>() {
-                    a.close();
+                if let (Some(a), Some(e)) = (
+                    app.try_state::<std::sync::Arc<ipc::Approvals>>(),
+                    app.try_state::<std::sync::Arc<watcher::Engine>>(),
+                ) {
+                    a.close(&e);
                 }
                 if let Some(f) = hook_protocol::runtime_file() {
                     // A stale file is harmless (the hook falls through), but leave nothing behind.
