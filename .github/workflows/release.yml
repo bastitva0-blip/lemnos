@@ -32,6 +32,8 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       # Unsigned builds for v1: .msi/.exe on Windows, universal .dmg on macOS.
+      # A tag with "-" (v1.0.0-rc.1) is a pre-release: still a draft, marked pre-release, and
+      # Windows builds only the .exe, since MSI versions must be numbers only.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -39,5 +41,5 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'Lemnos ${{ github.ref_name }}'
           releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          args: ${{ matrix.os == 'windows-latest' && contains(github.ref_name, '-') && '--bundles nsis' || matrix.args }}
