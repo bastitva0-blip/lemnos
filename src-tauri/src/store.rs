@@ -2,8 +2,8 @@
 
 use crate::humanize::{self, excerpt, last_segment};
 use crate::model::{
-    Capabilities, DebugInfo, Session, SessionDetail, Snapshot, Status, Subagent, Totals, Turn,
-    Usage,
+    Breakdown, Capabilities, Costs, DebugInfo, Session, SessionDetail, Slice, Snapshot, Status,
+    Subagent, Totals, Turn, Usage,
 };
 use crate::parser::Event;
 use crate::pricing::Pricing;
@@ -28,9 +28,10 @@ struct Agg {
     last_activity_at: Option<DateTime<Utc>>,
     last_action: Option<String>,
     usage: Usage,
-    /// Cost of each priced API response, at the time it was written.
-    costs: Vec<(DateTime<Utc>, f64)>,
+    /// Cost of each priced API response, at the time it was written, and its model.
+    costs: Vec<(DateTime<Utc>, f64, String)>,
     unpriced: bool,
+    unpriced_models: BTreeSet<String>,
     reported_cost: Option<f64>,
     context_tokens: Option<u64>,
     error: Option<String>,
@@ -155,24 +156,48 @@ impl Store {
         let month_start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
 
         let mut totals = Totals::default();
+        // [today, week, month] x [by project, by model]
+        let mut split: [[BTreeMap<String, f64>; 2]; 3] = Default::default();
+        let mut unpriced = BTreeSet::new();
         for agg in self.sessions.values() {
             totals.incomplete |= agg.unpriced;
-            for (ts, usd) in &agg.costs {
+            unpriced.extend(agg.unpriced_models.iter().cloned());
+            let project = agg
+                .project_path
+                .as_deref()
+                .map_or_else(|| "Unknown project".to_owned(), last_segment);
+            for (ts, usd, model) in &agg.costs {
                 let day = ts.with_timezone(&tz).date_naive();
                 if day > today {
                     continue;
                 }
-                if day == today {
+                let periods = [day == today, day >= week_start, day >= month_start];
+                for (i, _) in periods.iter().enumerate().filter(|(_, in_it)| **in_it) {
+                    *split[i][0].entry(project.clone()).or_default() += usd;
+                    let family = model_family(model).unwrap_or_else(|| model.clone());
+                    *split[i][1].entry(family).or_default() += usd;
+                }
+                if periods[0] {
                     totals.today_usd += usd;
                 }
-                if day >= week_start {
+                if periods[1] {
                     totals.week_usd += usd;
                 }
-                if day >= month_start {
+                if periods[2] {
                     totals.month_usd += usd;
                 }
             }
         }
+        let [today_split, week_split, month_split] = split.map(|[p, m]| Breakdown {
+            by_project: largest_first(p),
+            by_model: largest_first(m),
+        });
+        let costs = Costs {
+            today: today_split,
+            week: week_split,
+            month: month_split,
+            unpriced_models: unpriced.into_iter().collect(),
+        };
 
         let mut sessions: Vec<Session> = self
             .sessions
@@ -194,6 +219,7 @@ impl Store {
         Snapshot {
             sessions,
             totals,
+            costs,
             debug: self.debug.clone(),
         }
     }
@@ -261,14 +287,17 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
             match (pricing.cost(&model, &usage), agg.line_ts) {
                 (Some(usd), ts) => {
                     if let Some(ts) = ts {
-                        agg.costs.push((ts, usd));
+                        agg.costs.push((ts, usd, model.clone()));
                     }
                     agg.turn().cost_usd += usd;
                     if let Some(id) = agg.line_agent.clone() {
                         *agg.subagent_costs.entry(id).or_default() += usd;
                     }
                 }
-                (None, _) => agg.unpriced = true,
+                (None, _) => {
+                    agg.unpriced = true;
+                    agg.unpriced_models.insert(model.clone());
+                }
             }
             if let Some(ts) = agg.line_ts {
                 agg.output_samples.push_back((ts, usage.output));
@@ -354,7 +383,7 @@ fn to_session(store: &Store, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
             .map(|w| (tokens as f64 * 100.0 / w as f64).min(100.0)),
         _ => None,
     };
-    let cost = a.costs.iter().fold(0.0, |sum, (_, c)| sum + c); // f64 sum() starts at -0.0
+    let cost = a.costs.iter().fold(0.0, |sum, (_, c, _)| sum + c); // f64 sum() starts at -0.0
     Session {
         id: id.to_owned(),
         agent: store.agent,
@@ -403,6 +432,15 @@ fn activity(samples: &VecDeque<(DateTime<Utc>, u64)>, now: DateTime<Utc>) -> Vec
 }
 
 /// "claude-opus-5-5" -> "Opus", "claude-3-5-sonnet-20241022" -> "Sonnet".
+fn largest_first(m: BTreeMap<String, f64>) -> Vec<Slice> {
+    let mut v: Vec<Slice> = m
+        .into_iter()
+        .map(|(name, usd)| Slice { name, usd })
+        .collect();
+    v.sort_by(|a, b| b.usd.total_cmp(&a.usd));
+    v
+}
+
 pub fn model_family(model: &str) -> Option<String> {
     let word = model
         .strip_prefix("claude-")?
@@ -889,6 +927,29 @@ mod tests {
         assert!((snap.totals.week_usd - 3.0 * one).abs() < 1e-9);
         assert!((snap.totals.month_usd - 3.0 * one).abs() < 1e-9);
         assert_eq!((snap.totals.running, snap.totals.errors), (1, 1));
+        let m = &snap.costs.month.by_model;
+        assert_eq!((m.len(), m[0].name.as_str()), (1, "Opus"));
+        assert!((m[0].usd - 3.0 * one).abs() < 1e-9);
+        let p = &snap.costs.today.by_project;
+        assert!((p[0].usd - 2.0 * one).abs() < 1e-9);
+        assert!(snap.costs.unpriced_models.is_empty());
+
+        s.apply(
+            "new",
+            vec![
+                seen("2026-12-30T09:59:55Z"),
+                Assistant {
+                    message_id: "n".into(),
+                    model: "claude-new-9".into(),
+                    usage: Usage::default(),
+                    end_turn: false,
+                    tool: None,
+                },
+            ],
+        );
+        let snap = s.snapshot(now, Duration::days(7));
+        assert!(snap.totals.incomplete);
+        assert_eq!(snap.costs.unpriced_models, vec!["claude-new-9".to_owned()]);
     }
 
     #[test]

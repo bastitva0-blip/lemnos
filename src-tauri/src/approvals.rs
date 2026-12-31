@@ -126,6 +126,7 @@ mod tests {
                 running: 1,
                 ..Totals::default()
             },
+            costs: Default::default(),
             debug: Default::default(),
         };
         snap.sessions[0].possibly_waiting = true;

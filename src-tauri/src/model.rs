@@ -141,7 +141,33 @@ pub struct DebugInfo {
 pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub totals: Totals,
+    pub costs: Costs,
     pub debug: DebugInfo,
+}
+
+/// Spend in one period, split by project and by model, largest first.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Breakdown {
+    pub by_project: Vec<Slice>,
+    pub by_model: Vec<Slice>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slice {
+    pub name: String,
+    pub usd: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Costs {
+    pub today: Breakdown,
+    pub week: Breakdown,
+    pub month: Breakdown,
+    /// Models seen in the logs that have no price, so totals leave them out.
+    pub unpriced_models: Vec<String>,
 }
 
 /// What an agent source supports. `monitor` is always on; the rest depend on the agent.
