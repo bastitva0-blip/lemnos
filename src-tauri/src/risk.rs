@@ -158,7 +158,7 @@ pub fn classify_command(cmd: &str, cwd: Option<&str>) -> Risk {
 }
 
 /// Splits on `&&`, `||`, `;` and `|`, outside quotes.
-fn split(cmd: &str) -> Vec<String> {
+pub fn split(cmd: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;

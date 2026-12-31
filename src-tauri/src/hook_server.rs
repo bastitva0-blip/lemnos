@@ -28,12 +28,30 @@ pub struct Request {
     pub received_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Allowed,
+    Denied,
+    /// Nobody answered in time; the agent asked in its terminal.
+    NoDecision,
+    /// Matched a saved "always allow" pattern.
+    AutoAllowed,
+}
+
 #[derive(Debug, Clone)]
 pub enum ServerEvent {
     Requested(Request),
     /// Decided, timed out or dropped; the UI should remove it.
-    Resolved(u64),
+    Resolved {
+        id: u64,
+        outcome: Outcome,
+    },
+    /// Answered by a saved pattern without asking.
+    AutoAllowed(Request),
 }
+
+type Policy = Box<dyn Fn(&Request) -> bool + Send + Sync>;
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
 
@@ -46,6 +64,15 @@ impl HookServer {
     /// Starts listening on a background thread. `on_event` runs on connection threads.
     pub fn start(
         wait: Duration,
+        on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_with_policy(wait, |_| false, on_event)
+    }
+
+    /// Like `start`; requests for which `auto_allow` returns true are allowed without asking.
+    pub fn start_with_policy(
+        wait: Duration,
+        auto_allow: impl Fn(&Request) -> bool + Send + Sync + 'static,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -63,6 +90,7 @@ impl HookServer {
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
             on_event: Box::new(on_event),
+            auto_allow: Box::new(auto_allow),
         });
         std::thread::Builder::new()
             .name("hook-server".into())
@@ -108,6 +136,7 @@ struct Ctx {
     pending: Pending,
     next_id: AtomicU64,
     on_event: Box<dyn Fn(ServerEvent) + Send + Sync>,
+    auto_allow: Policy,
 }
 
 impl Ctx {
@@ -174,9 +203,7 @@ impl Ctx {
         let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
         let cwd = s("cwd");
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id, tx);
-        (self.on_event)(ServerEvent::Requested(Request {
+        let request = Request {
             id,
             session_id: s("session_id"),
             risk: risk::classify(&tool, &input, cwd.as_deref()),
@@ -184,11 +211,23 @@ impl Ctx {
             tool,
             input,
             received_at: chrono::Utc::now(),
-        }));
+        };
+        if (self.auto_allow)(&request) {
+            (self.on_event)(ServerEvent::AutoAllowed(request));
+            return Reply::Allow;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        (self.on_event)(ServerEvent::Requested(request));
         // shortcut: a hook killed early (user answered in the terminal) is only noticed at timeout; poll the socket if stale cards annoy.
         let reply = rx.recv_timeout(self.wait).unwrap_or(Reply::None);
         self.pending.lock().unwrap().remove(&id);
-        (self.on_event)(ServerEvent::Resolved(id));
+        let outcome = match reply {
+            Reply::Allow => Outcome::Allowed,
+            Reply::Deny { .. } => Outcome::Denied,
+            Reply::None => Outcome::NoDecision,
+        };
+        (self.on_event)(ServerEvent::Resolved { id, outcome });
         reply
     }
 }
@@ -258,7 +297,7 @@ mod tests {
             )
         );
         assert!(
-            matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ServerEvent::Resolved(id) if id == req.id)
+            matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ServerEvent::Resolved { id, outcome: Outcome::Allowed } if id == req.id)
         );
         assert!(!s.decide(req.id, Reply::Allow), "a request is decided once");
     }
@@ -310,6 +349,29 @@ mod tests {
         };
         std::fs::write(dir.runtime(), serde_json::to_string(&closed).unwrap()).unwrap();
         assert_eq!(run_hook(PAYLOAD, &dir.runtime()), None);
+    }
+
+    #[test]
+    fn a_matching_policy_allows_without_asking() {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let s = HookServer::start_with_policy(
+            Duration::from_secs(5),
+            |r| r.tool == "Bash",
+            move |e| {
+                let _ = tx.lock().unwrap().send(e);
+            },
+        )
+        .unwrap();
+        let dir = tempdir::Dir::new();
+        s.write_runtime_file(&dir.runtime()).unwrap();
+        let out = run_hook(PAYLOAD, &dir.runtime()).unwrap();
+        assert!(out.contains(r#""behavior":"allow""#));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ServerEvent::AutoAllowed(_)
+        ));
+        assert_eq!(s.pending_count(), 0);
     }
 
     #[test]

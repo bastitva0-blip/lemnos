@@ -6,6 +6,7 @@ pub mod humanize;
 pub mod model;
 pub mod parser;
 pub mod paths;
+pub mod patterns;
 pub mod pricing;
 pub mod risk;
 pub mod store;
@@ -52,7 +53,12 @@ pub fn run() {
                 store::Store::new(pricing::Pricing::bundled()),
             );
             app.manage(engine.clone());
-            let approvals = ipc::Approvals::start(engine.clone());
+            let patterns = app
+                .path()
+                .app_config_dir()
+                .ok()
+                .map(|d| d.join("patterns.json"));
+            let approvals = ipc::Approvals::start(engine.clone(), patterns);
             app.manage(approvals.clone());
             ipc::start(app.handle().clone(), engine, approvals);
             Ok(())
@@ -62,6 +68,10 @@ pub fn run() {
             ipc::get_session_detail,
             ipc::rescan,
             ipc::decide_approval,
+            ipc::always_allow,
+            ipc::list_patterns,
+            ipc::remove_pattern,
+            ipc::approval_history,
             ipc::hooks_status,
             ipc::hooks_preview,
             ipc::hooks_apply,

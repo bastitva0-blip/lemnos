@@ -1,10 +1,14 @@
 //! Tauri commands and events for the UI.
 
 use crate::hook_protocol::Reply;
-use crate::hook_server::{HookServer, Request, ServerEvent};
+use crate::hook_server::{HookServer, Outcome, Request, ServerEvent};
 use crate::hooks_installer::{self, Plan, Status as HookStatus};
+use crate::model::PendingApproval;
 use crate::model::{SessionDetail, Snapshot};
+use crate::patterns::{self, Pattern, Patterns};
 use crate::watcher::Engine;
+use serde::Serialize;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -41,30 +45,73 @@ const WAIT: Duration = Duration::from_secs(30);
 /// The hook entry's own timeout: longer than the wait, so the agent never cuts it short.
 const HOOK_TIMEOUT_SECS: u64 = WAIT.as_secs() + 10;
 
+/// Requests kept in the history list (this run only).
+const HISTORY: usize = 200;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    #[serde(flatten)]
+    pub approval: PendingApproval,
+    pub session_id: Option<String>,
+    pub outcome: Outcome,
+    pub decided_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// Pending permission requests and the server that receives them.
 pub struct Approvals {
     server: Option<HookServer>,
     pending: Mutex<Vec<Request>>,
+    patterns: Mutex<Patterns>,
+    // shortcut: history lives in memory and is lost on quit; persist it if users ask for older entries.
+    history: Mutex<VecDeque<HistoryEntry>>,
 }
 
 impl Approvals {
+    fn record(&self, r: &Request, outcome: Outcome) {
+        let mut h = self.history.lock().unwrap();
+        h.push_front(HistoryEntry {
+            approval: crate::approvals::pending(r),
+            session_id: r.session_id.clone(),
+            outcome,
+            decided_at: chrono::Utc::now(),
+        });
+        h.truncate(HISTORY);
+    }
+
     /// Starts the hook server. If it cannot start, approvals stay off and hooks fall through.
-    pub fn start(engine: Arc<Engine>) -> Arc<Self> {
+    pub fn start(engine: Arc<Engine>, patterns_file: Option<PathBuf>) -> Arc<Self> {
         let this = Arc::new_cyclic(|weak: &std::sync::Weak<Approvals>| {
-            let weak = weak.clone();
-            let server = HookServer::start(WAIT, move |e| {
-                let Some(this) = weak.upgrade() else { return };
-                let mut pending = this.pending.lock().unwrap();
-                match e {
-                    ServerEvent::Requested(r) => pending.push(r),
-                    ServerEvent::Resolved(id) => pending.retain(|r| r.id != id),
-                }
-                engine.dirty.store(true, Ordering::Release);
-            })
+            let (w1, w2) = (weak.clone(), weak.clone());
+            let server = HookServer::start_with_policy(
+                WAIT,
+                move |r| {
+                    w1.upgrade()
+                        .is_some_and(|a| a.patterns.lock().unwrap().allows(r))
+                },
+                move |e| {
+                    let Some(this) = w2.upgrade() else { return };
+                    match e {
+                        ServerEvent::Requested(r) => this.pending.lock().unwrap().push(r),
+                        ServerEvent::Resolved { id, outcome } => {
+                            let mut pending = this.pending.lock().unwrap();
+                            if let Some(i) = pending.iter().position(|r| r.id == id) {
+                                let r = pending.remove(i);
+                                drop(pending);
+                                this.record(&r, outcome);
+                            }
+                        }
+                        ServerEvent::AutoAllowed(r) => this.record(&r, Outcome::AutoAllowed),
+                    }
+                    engine.dirty.store(true, Ordering::Release);
+                },
+            )
             .ok();
             Approvals {
                 server,
                 pending: Mutex::default(),
+                patterns: Mutex::new(patterns_file.map(Patterns::load).unwrap_or_default()),
+                history: Mutex::default(),
             }
         });
         // Refresh the installed copy of the hook program after an update.
@@ -99,6 +146,62 @@ pub async fn decide_approval(
         .server
         .as_ref()
         .is_some_and(|s| s.decide(id, reply)))
+}
+
+/// Saves an "always allow" pattern for a pending request and approves it.
+#[tauri::command]
+pub async fn always_allow(
+    approvals: State<'_, Arc<Approvals>>,
+    id: u64,
+    matcher: String,
+) -> Result<(), String> {
+    let request = approvals
+        .pending
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|r| r.id == id)
+        .cloned()
+        .ok_or("This request was already answered.")?;
+    if let Some(why) = patterns::refuse(&request, &matcher) {
+        return Err(why.into());
+    }
+    approvals
+        .patterns
+        .lock()
+        .unwrap()
+        .add(&request.tool, &matcher)
+        .map_err(|e| e.to_string())?;
+    if let Some(s) = &approvals.server {
+        s.decide(id, Reply::Allow);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_patterns(approvals: State<'_, Arc<Approvals>>) -> Result<Vec<Pattern>, ()> {
+    Ok(approvals.patterns.lock().unwrap().list.clone())
+}
+
+#[tauri::command]
+pub async fn remove_pattern(
+    approvals: State<'_, Arc<Approvals>>,
+    tool: String,
+    matcher: String,
+) -> Result<(), String> {
+    approvals
+        .patterns
+        .lock()
+        .unwrap()
+        .remove(&tool, &matcher)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn approval_history(
+    approvals: State<'_, Arc<Approvals>>,
+) -> Result<Vec<HistoryEntry>, ()> {
+    Ok(approvals.history.lock().unwrap().iter().cloned().collect())
 }
 
 /// Copies the hook program to a fixed per-user path, so the settings entry survives app updates.

@@ -6,7 +6,7 @@ use crate::model::{PendingApproval, Snapshot, Status};
 use crate::parser::ToolCall;
 use serde_json::Value;
 
-fn pending(r: &Request) -> PendingApproval {
+pub fn pending(r: &Request) -> PendingApproval {
     let s = |k: &str| r.input.get(k).and_then(Value::as_str).map(str::to_owned);
     let call = ToolCall {
         name: r.tool.clone(),
