@@ -91,6 +91,7 @@ pub fn run() {
             ipc::hooks_apply,
             windows::fit_popover,
             windows::open_main,
+            windows::open_session,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

@@ -31,14 +31,37 @@ pub struct PopoverState {
     icon: Mutex<Option<(Beacon, usize, bool)>>,
 }
 
-pub fn create(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
-    app.manage(PopoverState::default());
+/// Where the main window opens.
+pub enum Open<'a> {
+    Home,
+    Screen(&'a str),
+    Session(&'a str),
+}
 
-    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
+/// Same web view settings for every window (WebView2 requires one set per process). The GPU
+/// process is turned off: it held about 90 MB at idle, and these flat screens draw fine without.
+fn webview<'a>(app: &'a AppHandle, label: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let b = WebviewWindowBuilder::new(app, label, WebviewUrl::default());
+    #[cfg(windows)]
+    let b = b.additional_browser_args(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu",
+    );
+    b
+}
+
+/// The main window exists only while open: closing it frees its web view (about 35 MB);
+/// opening builds it again, starting on `at`.
+fn build_main(app: &AppHandle, at: &Open) -> tauri::Result<()> {
+    let launch = match at {
+        Open::Home => serde_json::json!({}),
+        Open::Screen(s) => serde_json::json!({ "screen": s }),
+        Open::Session(id) => serde_json::json!({ "session": id }),
+    };
+    let builder = webview(app, MAIN)
         .title("Lemnos")
         .inner_size(960.0, 640.0)
         .min_inner_size(820.0, 560.0)
-        .visible(!hidden);
+        .initialization_script(format!("window.__LEMNOS_OPEN__ = {launch};"));
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
@@ -46,16 +69,17 @@ pub fn create(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
     let main = builder.build()?;
-    let main_handle = main.clone();
-    main.on_window_event(move |e| {
-        // A tray app keeps running when its window closes; Quit is in the tray menu.
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = main_handle.hide();
-        }
-    });
+    let _ = main.set_focus();
+    Ok(())
+}
 
-    let popover = WebviewWindowBuilder::new(app, POPOVER, WebviewUrl::default())
+pub fn create(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
+    app.manage(PopoverState::default());
+    if !hidden {
+        build_main(app, &Open::Home)?;
+    }
+
+    let popover = webview(app, POPOVER)
         .title("Lemnos")
         .inner_size(POPOVER_WIDTH, 420.0)
         .decorations(false)
@@ -98,10 +122,7 @@ pub fn create(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show_main(app),
-            "settings" => {
-                show_main(app);
-                let _ = tauri::Emitter::emit_to(app, MAIN, "navigate", "settings");
-            }
+            "settings" => show_main_at(app, Open::Screen("settings")),
             "pause" => crate::ipc::toggle_pause(app),
             "quit" => app.exit(0),
             _ => {}
@@ -134,15 +155,27 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
+pub fn show_main(app: &AppHandle) {
+    show_main_at(app, Open::Home);
+}
+
+/// Brings the main window forward on `at`, building it if it was closed.
+pub fn show_main_at(app: &AppHandle, at: Open) {
     if let Some(w) = app.get_webview_window(POPOVER) {
         let _ = w.hide();
     }
-    if let Some(w) = app.get_webview_window(MAIN) {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    let Some(w) = app.get_webview_window(MAIN) else {
+        let _ = build_main(app, &at);
+        return;
+    };
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = match at {
+        Open::Home => Ok(()),
+        Open::Screen(s) => tauri::Emitter::emit_to(app, MAIN, "navigate", s),
+        Open::Session(id) => tauri::Emitter::emit_to(app, MAIN, "open-session", id),
+    };
 }
 
 /// Shows the popover next to the tray icon, or hides it if it is open.
@@ -231,9 +264,16 @@ pub fn fit_popover(window: WebviewWindow, height: f64) {
     position_popover(&window);
 }
 
+// Async: building a window inside a synchronous command can deadlock on Windows.
 #[tauri::command]
-pub fn open_main(app: AppHandle) {
+pub async fn open_main(app: AppHandle) {
     show_main(&app);
+}
+
+/// Opens the main window on one session (from the popover).
+#[tauri::command]
+pub async fn open_session(app: AppHandle, id: String) {
+    show_main_at(&app, Open::Session(&id));
 }
 
 fn dark_taskbar<R: Runtime>(app: &AppHandle<R>) -> bool {

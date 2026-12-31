@@ -322,9 +322,9 @@ pub fn on_notification_click(app: &AppHandle) {
                     .min_by_key(|r| r.received_at)
                     .and_then(|r| r.session_id.clone())
             });
-        crate::windows::show_main(&handle);
-        if let Some(id) = session {
-            let _ = tauri::Emitter::emit_to(&handle, crate::windows::MAIN, "open-session", id);
+        match session {
+            Some(id) => crate::windows::show_main_at(&handle, crate::windows::Open::Session(&id)),
+            None => crate::windows::show_main(&handle),
         }
     });
 }

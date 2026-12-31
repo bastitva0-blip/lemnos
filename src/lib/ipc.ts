@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   HistoryEntry,
   HookPlan,
@@ -55,6 +55,6 @@ export const onSessionsUpdate = (cb: (s: Snapshot) => void): Promise<UnlistenFn>
   listen<Snapshot>('sessions:update', (e) => cb(e.payload));
 
 /** Opens the main window on one session (from the popover). */
-export const openSession = (id: string) => emitTo('main', 'open-session', id).then(openMain);
+export const openSession = (id: string) => invoke<void>('open_session', { id });
 export const onOpenSession = (cb: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>('open-session', (e) => cb(e.payload));

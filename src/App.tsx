@@ -12,6 +12,8 @@ const params = new URLSearchParams(window.location.search);
 const view = viewOverride ?? (isTauri() ? getCurrentWindow().label : 'main');
 
 const themeParam = import.meta.env.DEV ? (params.get('theme') as Theme | null) : null;
+/** Set by the app when it builds the main window to open on a screen or session. */
+const launch = (window as { __LEMNOS_OPEN__?: { screen?: string; session?: string } }).__LEMNOS_OPEN__ ?? {};
 
 export default function App() {
   useTheme(themeParam ?? undefined);
@@ -20,8 +22,8 @@ export default function App() {
   if (view === 'popover') return <Popover />;
   return (
     <MainWindow
-      initialSession={import.meta.env.DEV ? params.get('session') : null}
-      initialScreen={import.meta.env.DEV ? params.get('screen') : null}
+      initialSession={(import.meta.env.DEV ? params.get('session') : null) ?? launch.session ?? null}
+      initialScreen={(import.meta.env.DEV ? params.get('screen') : null) ?? launch.screen ?? null}
     />
   );
 }
