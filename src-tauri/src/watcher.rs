@@ -18,10 +18,15 @@ use std::time::SystemTime;
 /// Sessions with activity in this window are listed.
 pub const LIST_WINDOW: Duration = Duration::days(7);
 
+/// Longest line kept in memory. Longer ones (a runaway or corrupt write) are skipped whole.
+const MAX_LINE: usize = if cfg!(test) { 1024 } else { 64 << 20 };
+
 #[derive(Default)]
 struct FileState {
     offset: u64,
     partial: Vec<u8>,
+    /// Inside a line longer than `MAX_LINE`, dropping bytes until its newline.
+    discarding: bool,
     ctx: SessionCtx,
 }
 
@@ -45,6 +50,7 @@ impl Tailer {
         if len < st.offset {
             st.offset = 0;
             st.partial.clear();
+            st.discarding = false;
         }
         if len == st.offset {
             return Ok(());
@@ -54,13 +60,25 @@ impl Tailer {
         let mut reader = BufReader::with_capacity(1 << 16, file.take(len - st.offset));
         let mut buf = std::mem::take(&mut st.partial);
         loop {
-            let n = reader.read_until(b'\n', &mut buf)?;
-            if n == 0 {
+            let chunk = reader.fill_buf()?;
+            if chunk.is_empty() {
                 break;
             }
-            if buf.last() == Some(&b'\n') {
-                on_line(&mut st.ctx, &String::from_utf8_lossy(&buf));
+            let newline = chunk.iter().position(|b| *b == b'\n');
+            let used = newline.map_or(chunk.len(), |i| i + 1);
+            if !st.discarding {
+                buf.extend_from_slice(&chunk[..used]);
+            }
+            reader.consume(used);
+            if newline.is_some() {
+                if !std::mem::take(&mut st.discarding) {
+                    on_line(&mut st.ctx, &String::from_utf8_lossy(&buf));
+                }
                 buf.clear();
+            } else if buf.len() > MAX_LINE {
+                buf.clear();
+                st.discarding = true;
+                st.ctx.skipped += 1;
             }
         }
         st.offset = len;
@@ -352,6 +370,30 @@ mod tests {
 
         fs::write(&p, "x\n").unwrap(); // shorter than what was read: truncated
         assert_eq!(read(&mut t, &p), ["x"]);
+        fs::remove_dir_all(p.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_line_longer_than_the_cap_is_skipped_without_holding_it() {
+        let p = temp_file("long");
+        let long = "y".repeat(MAX_LINE * 3);
+        fs::write(&p, format!("a\n{long}")).unwrap();
+        let mut t = Tailer::default();
+        assert_eq!(read(&mut t, &p), ["a"]);
+        let mut f = fs::OpenOptions::new().append(true).open(&p).unwrap();
+        f.write_all(format!("{long}\nb\n").as_bytes()).unwrap();
+        drop(f);
+        assert_eq!(
+            read(&mut t, &p),
+            ["b"],
+            "the long line is dropped, the next one kept"
+        );
+        assert_eq!(t.skipped_lines(), 1);
+        assert!(
+            t.files
+                .values()
+                .all(|f| f.partial.capacity() <= MAX_LINE * 2 + (1 << 16))
+        );
         fs::remove_dir_all(p.parent().unwrap()).unwrap();
     }
 }

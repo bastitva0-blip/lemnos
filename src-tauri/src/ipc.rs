@@ -594,6 +594,16 @@ pub async fn hooks_apply(
 /// Scans, starts watching, and pushes `sessions:update` to the UI: right away when state
 /// changes (at most 4 times a second) and once a second otherwise, so statuses and
 /// activity lines age even when no file changes.
+/// True when wall time between two ticks moved more than 30 s either way: the machine slept,
+/// or the clock was changed.
+fn clock_jumped(before: std::time::SystemTime, after: std::time::SystemTime) -> bool {
+    let limit = Duration::from_secs(30);
+    match after.duration_since(before) {
+        Ok(d) => d > limit,
+        Err(e) => e.duration() > limit,
+    }
+}
+
 /// How often the session index is refreshed and saved while the app runs.
 const INDEX_EVERY: Duration = Duration::from_secs(30);
 
@@ -604,8 +614,16 @@ pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
         let mut last = Instant::now() - Duration::from_secs(1);
         let mut alerter = crate::alerts::Alerter::default();
         let mut last_index = Instant::now();
+        let mut wall = std::time::SystemTime::now();
         loop {
             std::thread::sleep(Duration::from_millis(250));
+            let now_wall = std::time::SystemTime::now();
+            if clock_jumped(wall, now_wall) {
+                // After sleep or a clock change, file events may have been missed and "today"
+                // may have moved, so read everything again.
+                engine.scan();
+            }
+            wall = now_wall;
             let changed = engine.dirty.swap(false, Ordering::AcqRel);
             if changed || last.elapsed() >= Duration::from_secs(1) {
                 // shortcut: sends the full snapshot, not a diff; fine for dozens of sessions, revisit if payloads grow.
@@ -638,4 +656,28 @@ pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock_jumped;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn sleep_and_clock_changes_count_as_jumps_but_ticks_do_not() {
+        let t = SystemTime::now();
+        assert!(!clock_jumped(t, t + Duration::from_millis(300)));
+        assert!(
+            !clock_jumped(t, t - Duration::from_secs(2)),
+            "small NTP step back"
+        );
+        assert!(
+            clock_jumped(t, t + Duration::from_secs(3600)),
+            "woke after an hour"
+        );
+        assert!(
+            clock_jumped(t, t - Duration::from_secs(3600)),
+            "clock set back"
+        );
+    }
 }

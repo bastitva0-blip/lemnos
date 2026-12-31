@@ -14,6 +14,8 @@ pub mod patterns;
 pub mod prefs;
 pub mod pricing;
 pub mod risk;
+#[cfg(test)]
+mod robustness_tests;
 pub mod store;
 pub mod tray_icon;
 pub mod watcher;
