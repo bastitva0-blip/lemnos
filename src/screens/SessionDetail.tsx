@@ -2,7 +2,8 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { Button, CommandBlock, Kbd, RiskBadge, SectionLabel, StatusGlyph } from '../components/ui';
-import { alwaysAllow, decideApproval } from '../lib/ipc';
+import { alwaysAllow } from '../lib/ipc';
+import { decideId } from '../lib/approve';
 import { detectPlatform } from '../lib/platform';
 import { ago, ctx, tokens, usd, when } from '../lib/format';
 import { agentLabel } from '../lib/agents';
@@ -145,13 +146,13 @@ function AlwaysAllow({ a, command }: { a: PendingApproval; command: string }) {
 }
 
 function ApprovalPanel({ a }: { a: PendingApproval }) {
-  const decide = (allow: boolean) => isTauri() && void decideApproval(a.id, allow);
+  const decide = (allow: boolean) => decideId(a.id, allow);
   const high = a.risk.level === 'high';
   useEffect(() => {
     if (high) return; // high risk needs a click
     const mac = detectPlatform() === 'macos';
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) void (isTauri() && decideApproval(a.id, true));
+      if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) decideId(a.id, true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
