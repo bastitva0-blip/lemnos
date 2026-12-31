@@ -75,9 +75,21 @@ export interface Pattern {
 
 export type Outcome = 'allowed' | 'denied' | 'noDecision' | 'autoAllowed';
 
+/** Who or what produced a decision. */
+export type Source =
+  | { kind: 'user_click' }
+  | { kind: 'user_keyboard' }
+  | { kind: 'pattern'; patternId: string }
+  | { kind: 'timeout_fallthrough' }
+  | { kind: 'app_closed' };
+
+/** The UI input behind a user decision. */
+export type UserInput = 'click' | 'keyboard';
+
 export interface HistoryEntry extends PendingApproval {
   sessionId: string | null;
   outcome: Outcome;
+  source: Source;
   decidedAt: string;
 }
 

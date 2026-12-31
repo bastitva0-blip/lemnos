@@ -8,7 +8,7 @@ import { detectPlatform } from '../lib/platform';
 import { toRows } from '../lib/rows';
 import { useSnapshot } from '../lib/useSnapshot';
 import { listState } from '../lib/listState';
-import { decide, keyboardTarget } from '../lib/approve';
+import { decide, keyboardTarget, markSeen } from '../lib/approve';
 import { ListPlaceholder } from './states';
 
 export default function Popover() {
@@ -28,6 +28,8 @@ export default function Popover() {
   const active = snap?.sessions.filter((s) => s.status !== 'done') ?? [];
   const rows = toRows(active, now);
   const target = keyboardTarget(rows);
+  const shownIds = rows.map((r) => r.approvalId).join(',');
+  useEffect(() => markSeen(shownIds.split(',').map(Number)), [shownIds]);
 
   useEffect(() => {
     const mac = detectPlatform() === 'macos';
@@ -35,7 +37,7 @@ export default function Popover() {
       const mod = mac ? e.metaKey : e.ctrlKey;
       if (e.key === 'Escape' && isTauri()) getCurrentWindow().hide();
       if (e.key === '0' && mod) openMain();
-      if (e.key === 'Enter' && mod && target) decide(target, true);
+      if (e.key === 'Enter' && mod && target) decide(target, true, 'keyboard');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -64,8 +66,8 @@ export default function Popover() {
               <SessionRow
                 s={r}
                 onOpen={() => openSession(r.id)}
-                onApprove={() => decide(r, true)}
-                onDeny={() => decide(r, false)}
+                onApprove={() => decide(r, true, 'click')}
+                onDeny={() => decide(r, false, 'click')}
                 onInspect={() => openSession(r.id)}
               />
             </div>

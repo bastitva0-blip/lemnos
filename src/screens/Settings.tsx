@@ -4,6 +4,7 @@ import { Button, SectionLabel } from '../components/ui';
 import { RiskBadge } from '../components/ui';
 import {
   approvalHistory,
+  clearHistory,
   getAutostart,
   hooksApply,
   hooksPreview,
@@ -14,6 +15,7 @@ import {
 } from '../lib/ipc';
 import { clock } from '../lib/format';
 import type { HistoryEntry, HookPlan, HookStatus, Outcome, Pattern, Snapshot } from '../lib/types';
+import { sourceLabel } from '../lib/source';
 
 /** The exact change, line by line, before anything is written. */
 function Diff({ plan }: { plan: HookPlan }) {
@@ -170,22 +172,32 @@ function History({ snap }: { snap: Snapshot | null }) {
   useEffect(() => {
     if (isTauri()) approvalHistory().then(setList, () => setList([]));
   }, [snap]);
-  if (list.length === 0) return <p className="text-small text-fg2">No requests since Lemnos started.</p>;
+  if (list.length === 0) return <p className="text-small text-fg2">No requests yet.</p>;
+  const clear = () => {
+    if (confirm('Clear all recent requests? This cannot be undone.')) void clearHistory().then(() => setList([]));
+  };
   return (
-    <ul className="divide-y divide-line">
-      {list.map((h) => (
-        <li key={h.id} className="flex items-center gap-3 py-2 text-small">
-          <span className="w-16 shrink-0 font-mono text-mono-sm tabular-nums text-fg2">
-            {clock(new Date(h.decidedAt))}
-          </span>
-          <RiskBadge level={h.risk.level} />
-          <span className="min-w-0 flex-1 truncate" title={h.command ?? h.label}>
-            {h.label}
-          </span>
-          <span className="shrink-0 text-fg2">{OUTCOME[h.outcome]}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="divide-y divide-line">
+        {list.map((h) => (
+          <li key={`${h.decidedAt}-${h.id}`} className="flex items-center gap-3 py-2 text-small">
+            <span className="w-16 shrink-0 font-mono text-mono-sm tabular-nums text-fg2">
+              {clock(new Date(h.decidedAt))}
+            </span>
+            <RiskBadge level={h.risk.level} />
+            <span className="min-w-0 flex-1 truncate" title={h.command ?? h.label}>
+              {h.label}
+            </span>
+            <span className="shrink-0 text-fg2" title={JSON.stringify(h.source)}>
+              {OUTCOME[h.outcome]} · {sourceLabel(h.source)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <Button variant="secondary" onClick={clear}>
+        Clear history
+      </Button>
+    </>
   );
 }
 

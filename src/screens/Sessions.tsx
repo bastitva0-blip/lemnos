@@ -61,8 +61,8 @@ export function Sessions({ snap, now, onOpen }: { snap: Snapshot | null; now: nu
                   s={r}
                   size="window"
                   onOpen={() => onOpen(r.id)}
-                  onApprove={() => decide(r, true)}
-                  onDeny={() => decide(r, false)}
+                  onApprove={() => decide(r, true, 'click')}
+                  onDeny={() => decide(r, false, 'click')}
                   onInspect={() => onOpen(r.id)}
                 />
               </div>
