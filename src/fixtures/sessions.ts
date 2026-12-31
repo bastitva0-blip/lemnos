@@ -260,7 +260,25 @@ export const costBreakdown = {
     ],
   },
   unpricedModels: [] as string[],
+  daily: monthDays(),
 };
+
+/** December 1 to 31: today last at today's total; the earlier days share the rest of the month. */
+function monthDays() {
+  const days = 31;
+  const rest = Math.round((costs.monthUsd - costs.todayUsd) * 100);
+  const weights = Array.from({ length: days - 1 }, (_, i) => {
+    const weekend = [5, 6].includes((i + 1) % 7) ? 0.35 : 1; // Dec 1 2026 is a Tuesday
+    return weekend * (6 + 3 * Math.sin(i / 2.3) + 2 * Math.sin(i / 0.9));
+  });
+  const total = weights.reduce((a, w) => a + w, 0);
+  const cents = weights.map((w) => Math.round((w / total) * rest));
+  cents[cents.length - 1] += rest - cents.reduce((a, c) => a + c, 0);
+  return [...cents, Math.round(costs.todayUsd * 100)].map((c, i) => ({
+    date: `2026-12-${String(i + 1).padStart(2, '0')}`,
+    usd: c / 100,
+  }));
+}
 
 /** Sample settings: subscription billing with a daily cap, so the spend bar shows. */
 export const fixturePrefs = {

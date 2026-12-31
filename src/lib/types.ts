@@ -192,6 +192,8 @@ export interface Costs {
   month: Breakdown;
   /** Models with no price; their spend is left out of every total. */
   unpricedModels: string[];
+  /** Spend on each day of this month so far, today last. Dates are local, YYYY-MM-DD. */
+  daily: { date: string; usd: number }[];
 }
 
 export type Theme = 'system' | 'light' | 'dark';

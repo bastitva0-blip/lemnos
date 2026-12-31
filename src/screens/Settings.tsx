@@ -73,7 +73,13 @@ export function ApprovalsSetup({ start, waitSecs = 30 }: { start?: 'install' | '
       .finally(() => setBusy(false));
   };
 
-  if (!isTauri()) return <p className="text-small text-fg2">Hook setup is available in the app.</p>;
+  // Sample data outside the app, so screenshots show a real state.
+  if (!isTauri())
+    return (
+      <p className="text-small">
+        Status: <span className="font-medium">Approvals hook installed · timeout {waitSecs + 10} s</span>
+      </p>
+    );
   const installed = status?.state === 'installed';
   return (
     <div className="space-y-4">

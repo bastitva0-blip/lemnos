@@ -47,22 +47,28 @@ export default function Popover() {
 
   return (
     <div ref={root} className="flex flex-col bg-bg p-3 text-fg">
-      <header className="flex items-baseline justify-between gap-4 px-3 pb-3">
-        {snap && prefs?.dailyCapUsd != null ? (
-          <div className="min-w-0 flex-1">
-            <SpendBar
-              spent={snap.totals.todayUsd}
-              cap={prefs.dailyCapUsd}
-              label={isEstimate(prefs) ? 'today, API equivalent' : 'today'}
-            />
-          </div>
-        ) : (
+      {snap && prefs?.dailyCapUsd != null ? (
+        <header className="px-3 pb-3">
+          <SpendBar
+            spent={snap.totals.todayUsd}
+            cap={prefs.dailyCapUsd}
+            warnPct={prefs.warnPct}
+            label={isEstimate(prefs) ? 'today (API eq.)' : 'today'}
+            right={
+              <p className="shrink-0 font-mono text-mono-sm tabular-nums text-fg2">
+                {usd(snap.totals.weekUsd)} this week
+              </p>
+            }
+          />
+        </header>
+      ) : (
+        <header className="flex items-baseline justify-between gap-4 px-3 pb-3">
           <p className="font-mono text-mono tabular-nums">
             {snap ? usd(snap.totals.todayUsd) : '—'} <span className="text-fg2">today</span>
           </p>
-        )}
-        {snap && <p className="font-mono text-mono-sm tabular-nums text-fg2">{usd(snap.totals.weekUsd)} this week</p>}
-      </header>
+          {snap && <p className="font-mono text-mono-sm tabular-nums text-fg2">{usd(snap.totals.weekUsd)} this week</p>}
+        </header>
+      )}
 
       <div className="border-t border-line" />
 

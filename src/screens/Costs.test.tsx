@@ -22,6 +22,12 @@ describe('costs screen', () => {
     expect(renderToStaticMarkup(<Costs snap={snap} />)).toContain('no price for claude-new-9');
   });
 
+  it('shows a per-day trend on This month with today marked', () => {
+    const html = renderToStaticMarkup(<Costs snap={fixtureSnapshot()} />);
+    expect(html).toContain('Spend per day this month');
+    expect(html).toContain('2026-12-31 (today): $11.04');
+  });
+
   it('scales bars to the largest item', () => {
     const html = renderToStaticMarkup(
       <Bars

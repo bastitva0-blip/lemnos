@@ -31,13 +31,39 @@ export function Bars({ items, label }: { items: Slice[]; label: string }) {
           <span className="truncate" title={i.name}>
             {i.name}
           </span>
-          <span className="h-2 rounded-sm bg-s2">
+          <span className="h-2 rounded-sm bg-s3">
             <span className="block h-2 rounded-sm bg-fg" style={{ width: `${(i.usd / max) * 100}%` }} />
           </span>
           <span className="text-right font-mono text-mono tabular-nums">{usd(i.usd)}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** One bar per day this month, scaled to the busiest day; today is drawn solid and labelled. */
+export function Trend({ days }: { days: { date: string; usd: number }[] }) {
+  if (days.length === 0) return null;
+  const max = Math.max(...days.map((d) => d.usd)) || 1;
+  const last = days.length - 1;
+  return (
+    <div>
+      <ul aria-label="Spend per day this month" className="flex h-16 items-end gap-[3px]">
+        {days.map((d, i) => (
+          <li
+            key={d.date}
+            title={`${d.date}: ${usd(d.usd)}`}
+            aria-label={`${d.date}${i === last ? ' (today)' : ''}: ${usd(d.usd)}`}
+            className={`flex-1 rounded-t-sm ${i === last ? 'bg-fg' : 'bg-s3'}`}
+            style={{ height: `${Math.max(2, (d.usd / max) * 100)}%` }}
+          />
+        ))}
+      </ul>
+      <div className="mt-1 flex justify-between font-mono text-mono-sm text-fg2">
+        <span>{days[0].date.slice(5)}</span>
+        <span className="text-fg">Today {usd(days[last].usd)}</span>
+      </div>
+    </div>
   );
 }
 
@@ -81,6 +107,12 @@ export function Costs({ snap }: { snap: Snapshot | null }) {
           </button>
         ))}
       </div>
+      {period === 'month' && (
+        <section className="space-y-3">
+          <SectionLabel>Per day</SectionLabel>
+          <Trend days={snap.costs.daily} />
+        </section>
+      )}
       <section className="space-y-3">
         <SectionLabel>By project</SectionLabel>
         <Bars items={split.byProject} label="Spend by project" />

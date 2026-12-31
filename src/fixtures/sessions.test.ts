@@ -30,6 +30,14 @@ describe('fixtures/sessions', () => {
 });
 
 describe('fixtures/costBreakdown', () => {
+  it('the daily trend covers the month, ends with today and sums to the month', () => {
+    const d = costBreakdown.daily;
+    expect(d).toHaveLength(31);
+    expect(cents(d[d.length - 1].usd)).toBe(cents(costs.todayUsd));
+    expect(sumCents(d.map((x) => x.usd))).toBe(cents(costs.monthUsd));
+    expect(d.every((x) => x.usd >= 0)).toBe(true);
+  });
+
   it('each split sums to its period total', () => {
     const total = { today: costs.todayUsd, week: costs.weekUsd, month: costs.monthUsd };
     for (const period of ['today', 'week', 'month'] as const) {
