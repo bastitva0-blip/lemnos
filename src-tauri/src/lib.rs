@@ -34,6 +34,14 @@ const HIDDEN_ARG: &str = "--hidden";
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch stops before anything else starts: it never opens a
+        // second hook server or rewrites the runtime file. The running copy comes forward
+        // instead, unless the second launch was the login item.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == HIDDEN_ARG) {
+                windows::show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
