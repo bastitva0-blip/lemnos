@@ -2,8 +2,8 @@
 
 use crate::humanize::{self, excerpt, last_segment};
 use crate::model::{
-    Breakdown, Capabilities, Costs, DebugInfo, Session, SessionDetail, Slice, Snapshot, Status,
-    Subagent, Totals, Turn, Usage,
+    Breakdown, Capabilities, Costs, DayCost, DebugInfo, Session, SessionDetail, Slice, Snapshot,
+    Status, Subagent, Totals, Turn, Usage,
 };
 use crate::parser::Event;
 use crate::pricing::Pricing;
@@ -159,6 +159,7 @@ impl Store {
         // [today, week, month] x [by project, by model]
         let mut split: [[BTreeMap<String, f64>; 2]; 3] = Default::default();
         let mut unpriced = BTreeSet::new();
+        let mut by_day: BTreeMap<NaiveDate, f64> = BTreeMap::new();
         for agg in self.sessions.values() {
             totals.incomplete |= agg.unpriced;
             unpriced.extend(agg.unpriced_models.iter().cloned());
@@ -185,6 +186,7 @@ impl Store {
                 }
                 if periods[2] {
                     totals.month_usd += usd;
+                    *by_day.entry(day).or_default() += usd;
                 }
             }
         }
@@ -197,6 +199,14 @@ impl Store {
             week: week_split,
             month: month_split,
             unpriced_models: unpriced.into_iter().collect(),
+            daily: month_start
+                .iter_days()
+                .take_while(|d| *d <= today)
+                .map(|d| DayCost {
+                    date: d.format("%Y-%m-%d").to_string(),
+                    usd: by_day.get(&d).copied().unwrap_or(0.0),
+                })
+                .collect(),
         };
 
         let mut sessions: Vec<Session> = self
@@ -933,6 +943,11 @@ mod tests {
         let p = &snap.costs.today.by_project;
         assert!((p[0].usd - 2.0 * one).abs() < 1e-9);
         assert!(snap.costs.unpriced_models.is_empty());
+        let d = &snap.costs.daily;
+        assert_eq!(d.len(), 30, "Dec 1 to Dec 30 in IST");
+        assert_eq!(d.last().unwrap().date, "2026-12-30");
+        assert!((d.last().unwrap().usd - 2.0 * one).abs() < 1e-9);
+        assert!((d.iter().map(|x| x.usd).sum::<f64>() - 3.0 * one).abs() < 1e-9);
 
         s.apply(
             "new",

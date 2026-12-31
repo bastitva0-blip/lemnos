@@ -168,6 +168,16 @@ pub struct Costs {
     pub month: Breakdown,
     /// Models seen in the logs that have no price, so totals leave them out.
     pub unpriced_models: Vec<String>,
+    /// Spend on each day of this month so far, oldest first, today last.
+    pub daily: Vec<DayCost>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayCost {
+    /// Local date, YYYY-MM-DD.
+    pub date: String,
+    pub usd: f64,
 }
 
 /// What an agent source supports. `monitor` is always on; the rest depend on the agent.
