@@ -37,3 +37,21 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # The approvals hook ships as a second program inside the app; make sure the bundle has it.
+  macos-bundle:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npx tauri build --bundles app
+      - name: lemnos-hook is inside Lemnos.app
+        run: test -x src-tauri/target/release/bundle/macos/Lemnos.app/Contents/MacOS/lemnos-hook
