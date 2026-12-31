@@ -65,6 +65,8 @@ pub struct Approvals {
     patterns: Mutex<Patterns>,
     // shortcut: history lives in memory and is lost on quit; persist it if users ask for older entries.
     history: Mutex<VecDeque<HistoryEntry>>,
+    /// Re-read at start and after the hook is installed or removed.
+    hook_installed: std::sync::atomic::AtomicBool,
 }
 
 impl Approvals {
@@ -112,8 +114,10 @@ impl Approvals {
                 pending: Mutex::default(),
                 patterns: Mutex::new(patterns_file.map(Patterns::load).unwrap_or_default()),
                 history: Mutex::default(),
+                hook_installed: Default::default(),
             }
         });
+        this.refresh_hook_status();
         // Refresh the installed copy of the hook program after an update.
         let _ = hook_program();
         if let (Some(server), Some(file)) = (&this.server, crate::hook_protocol::runtime_file()) {
@@ -124,8 +128,20 @@ impl Approvals {
 
     pub fn snapshot(&self, engine: &Engine) -> Snapshot {
         let mut snap = engine.snapshot();
-        crate::approvals::apply(&mut snap, &self.pending.lock().unwrap());
+        crate::approvals::apply(
+            &mut snap,
+            &self.pending.lock().unwrap(),
+            self.hook_installed.load(Ordering::Relaxed),
+        );
         snap
+    }
+
+    fn refresh_hook_status(&self) {
+        let installed = settings_file()
+            .ok()
+            .and_then(|f| hooks_installer::status(&f).ok())
+            .is_some_and(|s| matches!(s, HookStatus::Installed { .. }));
+        self.hook_installed.store(installed, Ordering::Relaxed);
     }
 }
 
@@ -256,12 +272,18 @@ pub async fn hooks_preview(install: bool) -> Result<Plan, String> {
 /// Writes the change the user confirmed. `after` is the previewed text: if a fresh plan differs,
 /// nothing is written and the user is asked to review again.
 #[tauri::command]
-pub async fn hooks_apply(install: bool, after: String) -> Result<Option<PathBuf>, String> {
+pub async fn hooks_apply(
+    approvals: State<'_, Arc<Approvals>>,
+    install: bool,
+    after: String,
+) -> Result<Option<PathBuf>, String> {
     let plan = hooks_preview(install).await?;
     if plan.after != after {
         return Err(hooks_installer::InstallError::ChangedSincePreview.to_string());
     }
-    hooks_installer::apply(&plan).map_err(|e| e.to_string())
+    let backup = hooks_installer::apply(&plan).map_err(|e| e.to_string());
+    approvals.refresh_hook_status();
+    backup
 }
 
 /// Scans, starts watching, and pushes `sessions:update` to the UI: right away when state

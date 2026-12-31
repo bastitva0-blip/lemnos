@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 pub const RUNNING_FOR: Duration = Duration::seconds(30);
 /// No new line for this long and an idle session counts as "done".
 pub const DONE_AFTER: Duration = Duration::minutes(30);
+/** A main-thread tool call with no result for this long may be a permission prompt. */
+pub const POSSIBLY_WAITING_AFTER: Duration = Duration::seconds(6);
 const ACTIVITY_SECS: i64 = 60;
 const MAX_TURNS: usize = 500;
 const MAX_ACTIONS_PER_TURN: usize = 30;
@@ -39,6 +41,8 @@ struct Agg {
     title_user: Option<String>,
     title_ai: Option<String>,
     first_prompt: Option<String>,
+    /// When the latest main-thread tool call was made, until its result arrives.
+    open_tool_at: Option<DateTime<Utc>>,
     // context of the line being applied
     line_ts: Option<DateTime<Utc>>,
     line_sidechain: bool,
@@ -234,6 +238,7 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                 if let Some(action) = humanize::action(tool, agg.project_path.as_deref()) {
                     agg.last_action = Some(action.label.clone());
                     if !agg.line_sidechain {
+                        agg.open_tool_at = agg.line_ts;
                         let turn = agg.turn();
                         if turn.actions.last() != Some(&action)
                             && turn.actions.len() < MAX_ACTIONS_PER_TURN
@@ -291,6 +296,7 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
                     agg.first_prompt = text.as_deref().and_then(|t| excerpt(t, 50));
                 }
                 agg.error = None;
+                agg.open_tool_at = None;
                 let index = agg.turns.back().map_or(1, |t| t.index + 1);
                 agg.turns.push_back(Turn {
                     index,
@@ -308,6 +314,7 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
             if agg.line_sidechain {
                 return; // a subagent's failed tool is its own business
             }
+            agg.open_tool_at = None;
             if is_error {
                 let message = match &agg.last_action {
                     Some(a) => format!("Failed: {a}"),
@@ -327,7 +334,7 @@ fn apply_event(pricing: &Pricing, counted: &mut HashSet<String>, agg: &mut Agg, 
             }
         }
         Event::Compacted => agg.context_tokens = None,
-        Event::TurnEnd => {}
+        Event::TurnEnd => agg.open_tool_at = None,
         Event::ReportedCost { total_usd } => agg.reported_cost = Some(total_usd),
     }
 }
@@ -361,6 +368,10 @@ fn to_session(store: &Store, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
         turn_count: a.turns.back().map_or(0, |t| t.index),
         last_turn_error: a.turns.back().is_some_and(|t| t.error.is_some()),
         pending_approval: None,
+        // Long-running commands look the same, hence "possibly". Only within the idle window.
+        possibly_waiting: a
+            .open_tool_at
+            .is_some_and(|t| now - t > POSSIBLY_WAITING_AFTER && now - t < DONE_AFTER),
         project_path: a.project_path.clone(),
         model_family: a.model.as_deref().and_then(model_family),
         model: a.model.clone(),
@@ -663,6 +674,36 @@ mod tests {
         );
         assert_eq!(after.sessions[0].agent, "claude-code");
         assert_eq!(after.sessions[0].capabilities, caps);
+    }
+
+    #[test]
+    fn an_unanswered_tool_call_is_possibly_waiting_until_its_result() {
+        let mut s = store();
+        s.apply(
+            "s1",
+            vec![
+                seen("2026-12-30T10:00:00Z"),
+                Event::Assistant {
+                    message_id: "m1".into(),
+                    model: "claude-opus-5-6".into(),
+                    usage: Usage::default(),
+                    end_turn: false,
+                    tool: Some(ToolCall {
+                        name: "Bash".into(),
+                        command: Some("git push".into()),
+                        file_path: None,
+                    }),
+                },
+            ],
+        );
+        let at = |s: &Store, ts: &str| s.session("s1", t(ts)).unwrap().possibly_waiting;
+        assert!(!at(&s, "2026-12-30T10:00:05Z"), "not before 6 s");
+        assert!(at(&s, "2026-12-30T10:00:07Z"));
+        s.apply(
+            "s1",
+            vec![seen("2026-12-30T10:00:08Z"), ToolResult { is_error: false }],
+        );
+        assert!(!at(&s, "2026-12-30T10:00:20Z"), "cleared by the result");
     }
 
     #[test]

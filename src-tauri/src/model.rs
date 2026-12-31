@@ -85,6 +85,9 @@ pub struct Session {
     pub last_turn_error: bool,
     /// A permission request from this session waiting in Lemnos.
     pub pending_approval: Option<PendingApproval>,
+    /// A tool call has had no result for a while: maybe a permission prompt in the terminal.
+    /// A guess from the logs, used only when the approvals hook is not installed.
+    pub possibly_waiting: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +101,12 @@ pub struct PendingApproval {
     pub command: Option<String>,
     pub risk: crate::risk::Risk,
     pub received_at: DateTime<Utc>,
+    /// The agent's own reason for the call, when it gives one.
+    pub why: Option<String>,
+    /// The file an Edit/Write call touches, relative to the project when inside it.
+    pub file_path: Option<String>,
+    /// Other requests from the same session waiting behind this one.
+    pub more: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
