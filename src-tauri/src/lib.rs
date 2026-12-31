@@ -1,3 +1,4 @@
+pub mod alerts;
 pub mod approvals;
 pub mod history;
 pub mod hook_protocol;
@@ -8,6 +9,7 @@ pub mod model;
 pub mod parser;
 pub mod paths;
 pub mod patterns;
+pub mod prefs;
 pub mod pricing;
 pub mod risk;
 pub mod store;
@@ -52,12 +54,8 @@ pub fn run() {
                 store::Store::new(pricing::Pricing::bundled()),
             );
             app.manage(engine.clone());
-            let config = app.path().app_config_dir().ok();
-            let approvals = ipc::Approvals::start(
-                engine.clone(),
-                config.as_ref().map(|d| d.join("patterns.json")),
-                config.as_ref().map(|d| d.join("history.json")),
-            );
+            let approvals = ipc::Approvals::start(engine.clone(), app.path().app_config_dir().ok());
+            windows::set_pause_checked(app.handle(), approvals.prefs().pause_alerts);
             app.manage(approvals.clone());
             ipc::start(app.handle().clone(), engine, approvals);
             Ok(())
@@ -72,6 +70,8 @@ pub fn run() {
             ipc::remove_pattern,
             ipc::approval_history,
             ipc::clear_history,
+            ipc::get_prefs,
+            ipc::set_prefs,
             ipc::hooks_status,
             ipc::get_autostart,
             ipc::set_autostart,

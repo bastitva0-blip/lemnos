@@ -2,11 +2,13 @@
 
 use crate::history::{History, HistoryEntry};
 use crate::hook_protocol::Reply;
-use crate::hook_server::{HookServer, Outcome, Request, ServerEvent, Source, UserInput};
+use crate::hook_server::{Auto, HookServer, Outcome, Request, ServerEvent, Source, UserInput};
 use crate::hooks_installer::{self, Plan, Status as HookStatus};
 use crate::model::{SessionDetail, Snapshot};
 use crate::patterns::{self, Pattern, Patterns};
+use crate::prefs::Prefs;
 use crate::watcher::Engine;
+use chrono::Timelike;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -39,17 +41,14 @@ pub async fn rescan(engine: State<'_, Arc<Engine>>) -> Result<(), ()> {
     Ok(())
 }
 
-/// How long a request waits in Lemnos before the agent falls back to its own prompt.
-const WAIT: Duration = Duration::from_secs(30);
-/// The hook entry's own timeout: longer than the wait, so the agent never cuts it short.
-const HOOK_TIMEOUT_SECS: u64 = WAIT.as_secs() + 10;
-
 /// Pending permission requests and the server that receives them.
 pub struct Approvals {
     server: Option<HookServer>,
     pending: Mutex<Vec<Request>>,
     patterns: Mutex<Patterns>,
     history: Mutex<History>,
+    prefs: Mutex<Prefs>,
+    prefs_file: Option<PathBuf>,
     /// Re-read at start and after the hook is installed or removed.
     hook_installed: std::sync::atomic::AtomicBool,
 }
@@ -76,18 +75,22 @@ impl Approvals {
     }
 
     /// Starts the hook server. If it cannot start, approvals stay off and hooks fall through.
-    pub fn start(
-        engine: Arc<Engine>,
-        patterns_file: Option<PathBuf>,
-        history_file: Option<PathBuf>,
-    ) -> Arc<Self> {
+    pub fn start(engine: Arc<Engine>, config_dir: Option<PathBuf>) -> Arc<Self> {
+        let file = |name: &str| config_dir.as_ref().map(|d| d.join(name));
+        let prefs_file = file("settings.json");
+        let prefs = prefs_file
+            .as_deref()
+            .map(crate::prefs::load)
+            .unwrap_or_default();
+        let wait = Duration::from_secs(prefs.wait_secs);
+        let policy_engine = engine.clone();
         let this = Arc::new_cyclic(|weak: &std::sync::Weak<Approvals>| {
             let (w1, w2) = (weak.clone(), weak.clone());
             let server = HookServer::start_with_policy(
-                WAIT,
+                wait,
                 move |r| {
-                    w1.upgrade()
-                        .and_then(|a| a.patterns.lock().unwrap().allows(r))
+                    let a = w1.upgrade()?;
+                    a.policy(&policy_engine, r)
                 },
                 move |e| {
                     let Some(this) = w2.upgrade() else { return };
@@ -105,14 +108,11 @@ impl Approvals {
                                 this.record(&r, outcome, source);
                             }
                         }
-                        ServerEvent::AutoAllowed {
+                        ServerEvent::Auto {
                             request,
-                            pattern_id,
-                        } => this.record(
-                            &request,
-                            Outcome::AutoAllowed,
-                            Source::Pattern { pattern_id },
-                        ),
+                            outcome,
+                            source,
+                        } => this.record(&request, outcome, source),
                     }
                     engine.dirty.store(true, Ordering::Release);
                 },
@@ -121,8 +121,14 @@ impl Approvals {
             Approvals {
                 server,
                 pending: Mutex::default(),
-                patterns: Mutex::new(patterns_file.map(Patterns::load).unwrap_or_default()),
-                history: Mutex::new(history_file.map(History::load).unwrap_or_default()),
+                patterns: Mutex::new(
+                    file("patterns.json")
+                        .map(Patterns::load)
+                        .unwrap_or_default(),
+                ),
+                history: Mutex::new(file("history.json").map(History::load).unwrap_or_default()),
+                prefs: Mutex::new(prefs),
+                prefs_file,
                 hook_installed: Default::default(),
             }
         });
@@ -133,6 +139,44 @@ impl Approvals {
             let _ = server.write_runtime_file(&file);
         }
         this
+    }
+
+    /// Budget first (a reached cap stops everything when auto-deny is on), then patterns.
+    fn policy(&self, engine: &Engine, r: &Request) -> Option<Auto> {
+        let prefs = self.prefs();
+        if prefs.auto_deny_at_cap {
+            let snap = engine.snapshot();
+            let session = r
+                .session_id
+                .as_deref()
+                .and_then(|id| snap.sessions.iter().find(|s| s.id == id))
+                .and_then(|s| s.cost_usd);
+            if let Some(message) = prefs.over_cap(snap.totals.today_usd, session) {
+                return Some(Auto::DenyBudget { message });
+            }
+        }
+        let pattern_id = self.patterns.lock().unwrap().allows(r)?;
+        Some(Auto::Allow { pattern_id })
+    }
+
+    pub fn prefs(&self) -> Prefs {
+        self.prefs.lock().unwrap().clone()
+    }
+
+    /// Saves new settings and applies the ones the server uses.
+    pub fn set_prefs(&self, p: Prefs) -> Result<Prefs, String> {
+        let p = p.normalized();
+        if let Some(f) = &self.prefs_file {
+            crate::prefs::save(f, &p).map_err(|e| e.to_string())?;
+        }
+        *self.prefs.lock().unwrap() = p.clone();
+        if let Some(s) = &self.server {
+            s.set_wait(Duration::from_secs(p.wait_secs));
+            if let Some(file) = crate::hook_protocol::runtime_file() {
+                let _ = s.write_runtime_file(&file);
+            }
+        }
+        Ok(p)
     }
 
     pub fn snapshot(&self, engine: &Engine) -> Snapshot {
@@ -202,6 +246,39 @@ pub async fn always_allow(
         s.decide(id, Reply::Allow, UserInput::Click);
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_prefs(approvals: State<'_, Arc<Approvals>>) -> Result<Prefs, ()> {
+    Ok(approvals.prefs())
+}
+
+#[tauri::command]
+pub async fn set_prefs(
+    app: AppHandle,
+    approvals: State<'_, Arc<Approvals>>,
+    prefs: Prefs,
+) -> Result<Prefs, String> {
+    let p = approvals.set_prefs(prefs)?;
+    prefs_changed(&app, &p);
+    Ok(p)
+}
+
+/// Tells every window and the tray menu about new settings.
+fn prefs_changed(app: &AppHandle, p: &Prefs) {
+    crate::windows::set_pause_checked(app, p.pause_alerts);
+    let _ = app.emit("prefs:update", p);
+}
+
+/// The tray's "Pause alerts" item.
+pub fn toggle_pause(app: &AppHandle) {
+    use tauri::Manager;
+    let approvals = app.state::<Arc<Approvals>>();
+    let mut p = approvals.prefs();
+    p.pause_alerts = !p.pause_alerts;
+    if let Ok(p) = approvals.set_prefs(p) {
+        prefs_changed(app, &p);
+    }
 }
 
 #[tauri::command]
@@ -285,18 +362,25 @@ pub struct HookState {
     pub status: HookStatus,
     /// False when the settings entry points to a program that no longer exists.
     pub program_found: bool,
+    /// False when the installed entry's timeout no longer fits the wait time in settings.
+    pub timeout_matches: bool,
 }
 
 #[tauri::command]
-pub async fn hooks_status() -> Result<HookState, String> {
+pub async fn hooks_status(approvals: State<'_, Arc<Approvals>>) -> Result<HookState, String> {
+    let want = approvals.prefs().hook_timeout_secs();
     let status = hooks_installer::status(&settings_file()?).map_err(|e| e.to_string())?;
-    let program_found = match &status {
-        HookStatus::Installed { command, .. } => hooks_installer::program_of(command).exists(),
-        HookStatus::NotInstalled => true,
+    let (program_found, timeout_matches) = match &status {
+        HookStatus::Installed { command, timeout } => (
+            hooks_installer::program_of(command).exists(),
+            *timeout == Some(want),
+        ),
+        HookStatus::NotInstalled => (true, true),
     };
     Ok(HookState {
         status,
         program_found,
+        timeout_matches,
     })
 }
 
@@ -346,11 +430,18 @@ pub async fn first_run_done(app: AppHandle) -> Result<(), String> {
 
 /// Computes the change without writing anything.
 #[tauri::command]
-pub async fn hooks_preview(install: bool) -> Result<Plan, String> {
+pub async fn hooks_preview(
+    approvals: State<'_, Arc<Approvals>>,
+    install: bool,
+) -> Result<Plan, String> {
+    preview(install, approvals.prefs().hook_timeout_secs())
+}
+
+fn preview(install: bool, timeout_secs: u64) -> Result<Plan, String> {
     let file = settings_file()?;
     let plan = if install {
         let cmd = hooks_installer::hook_command(&hook_program()?);
-        hooks_installer::plan_install(&file, &cmd, HOOK_TIMEOUT_SECS)
+        hooks_installer::plan_install(&file, &cmd, timeout_secs)
     } else {
         hooks_installer::plan_uninstall(&file)
     };
@@ -365,7 +456,7 @@ pub async fn hooks_apply(
     install: bool,
     after: String,
 ) -> Result<Option<PathBuf>, String> {
-    let plan = hooks_preview(install).await?;
+    let plan = preview(install, approvals.prefs().hook_timeout_secs())?;
     if plan.after != after {
         return Err(hooks_installer::InstallError::ChangedSincePreview.to_string());
     }
@@ -382,6 +473,7 @@ pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
         engine.scan();
         engine.watch();
         let mut last = Instant::now() - Duration::from_secs(1);
+        let mut alerter = crate::alerts::Alerter::default();
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let changed = engine.dirty.swap(false, Ordering::AcqRel);
@@ -389,6 +481,19 @@ pub fn start(app: AppHandle, engine: Arc<Engine>, approvals: Arc<Approvals>) {
                 // shortcut: sends the full snapshot, not a diff; fine for dozens of sessions, revisit if payloads grow.
                 let snapshot = approvals.snapshot(&engine);
                 crate::windows::update_tray(&app, &snapshot.totals);
+                let now = chrono::Local::now();
+                let minute = (now.hour() * 60 + now.minute()) as u16;
+                let pending = approvals.pending.lock().unwrap().clone();
+                for alert in alerter.step(
+                    &snapshot,
+                    &pending,
+                    &approvals.prefs(),
+                    now.date_naive(),
+                    minute,
+                ) {
+                    // shortcut: alerts reach the app windows only; desktop notifications need a notification library, pending a decision.
+                    let _ = app.emit("alert", alert);
+                }
                 let _ = app.emit("sessions:update", snapshot);
                 last = Instant::now();
             }

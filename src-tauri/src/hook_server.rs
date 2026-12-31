@@ -51,6 +51,17 @@ pub enum Source {
     },
     TimeoutFallthrough,
     AppClosed,
+    /// Denied because a spend cap was reached and auto-deny is on.
+    BudgetCap,
+}
+
+/// What the policy decides for a request without asking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Auto {
+    /// A saved pattern matches. Ignored for chained commands and high-risk requests.
+    Allow { pattern_id: String },
+    /// A spend cap is reached and auto-deny is on.
+    DenyBudget { message: String },
 }
 
 /// The UI input behind a user decision. The only way to answer a request from outside the
@@ -80,21 +91,22 @@ pub enum ServerEvent {
         outcome: Outcome,
         source: Source,
     },
-    /// Answered by a saved pattern without asking.
-    AutoAllowed {
+    /// Answered by the policy without asking.
+    Auto {
         request: Request,
-        pattern_id: String,
+        outcome: Outcome,
+        source: Source,
     },
 }
 
-/// Returns the id of the pattern that allows a request, if any.
-type Policy = Box<dyn Fn(&Request) -> Option<String> + Send + Sync>;
+type Policy = Box<dyn Fn(&Request) -> Option<Auto> + Send + Sync>;
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<(Reply, Source)>>>>;
 
 pub struct HookServer {
     pub info: RuntimeInfo,
     pending: Pending,
+    wait_ms: Arc<AtomicU64>,
 }
 
 impl HookServer {
@@ -106,11 +118,11 @@ impl HookServer {
         Self::start_with_policy(wait, |_| None, on_event)
     }
 
-    /// Like `start`; requests for which `auto_allow` names a pattern are allowed without
-    /// asking, unless `patterns::may_auto_allow` rejects them.
+    /// Like `start`; `policy` may answer a request without asking. A pattern allow is
+    /// ignored when `patterns::may_auto_allow` rejects the request.
     pub fn start_with_policy(
         wait: Duration,
-        auto_allow: impl Fn(&Request) -> Option<String> + Send + Sync + 'static,
+        policy: impl Fn(&Request) -> Option<Auto> + Send + Sync + 'static,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -122,13 +134,14 @@ impl HookServer {
             wait_secs: wait.as_secs().max(1),
         };
         let pending: Pending = Arc::default();
+        let wait_ms = Arc::new(AtomicU64::new(wait.as_millis() as u64));
         let ctx = Arc::new(Ctx {
             token: info.token.clone(),
-            wait,
+            wait_ms: wait_ms.clone(),
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
             on_event: Box::new(on_event),
-            auto_allow: Box::new(auto_allow),
+            policy: Box::new(policy),
         });
         std::thread::Builder::new()
             .name("hook-server".into())
@@ -140,7 +153,17 @@ impl HookServer {
                         .spawn(move || ctx.handle(stream));
                 }
             })?;
-        Ok(Self { info, pending })
+        Ok(Self {
+            info,
+            pending,
+            wait_ms,
+        })
+    }
+
+    /// Changes how long new requests wait. Rewrite the runtime file afterwards.
+    pub fn set_wait(&self, wait: Duration) {
+        self.wait_ms
+            .store(wait.as_millis() as u64, Ordering::Relaxed);
     }
 
     /// Answers one pending request on the user's behalf. Returns false if that id already
@@ -165,17 +188,21 @@ impl HookServer {
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         // shortcut: on Windows the file relies on the per-user ACL of local app data; set an explicit ACL if that ever proves too broad.
         let mut f = opts.open(path)?;
-        f.write_all(serde_json::to_string(&self.info)?.as_bytes())
+        let info = RuntimeInfo {
+            wait_secs: (self.wait_ms.load(Ordering::Relaxed) / 1000).max(1),
+            ..self.info.clone()
+        };
+        f.write_all(serde_json::to_string(&info)?.as_bytes())
     }
 }
 
 struct Ctx {
     token: String,
-    wait: Duration,
+    wait_ms: Arc<AtomicU64>,
     pending: Pending,
     next_id: AtomicU64,
     on_event: Box<dyn Fn(ServerEvent) + Send + Sync>,
-    auto_allow: Policy,
+    policy: Policy,
 }
 
 impl Ctx {
@@ -251,24 +278,37 @@ impl Ctx {
             input,
             received_at: chrono::Utc::now(),
         };
-        if let Some(pattern_id) = (self.auto_allow)(&request) {
+        match (self.policy)(&request) {
+            Some(Auto::DenyBudget { message }) => {
+                (self.on_event)(ServerEvent::Auto {
+                    request,
+                    outcome: Outcome::Denied,
+                    source: Source::BudgetCap,
+                });
+                return Reply::Deny { message };
+            }
             // Second line of defence: whatever the policy says, a pattern never answers a
             // chained command or a high-risk request. Those wait for the user.
-            if crate::patterns::may_auto_allow(&request) {
-                (self.on_event)(ServerEvent::AutoAllowed {
+            Some(Auto::Allow { pattern_id }) if crate::patterns::may_auto_allow(&request) => {
+                (self.on_event)(ServerEvent::Auto {
                     request,
-                    pattern_id,
+                    outcome: Outcome::AutoAllowed,
+                    source: Source::Pattern { pattern_id },
                 });
                 return Reply::Allow;
             }
-            eprintln!("lemnos: refused a pattern decision for request {id}");
+            Some(Auto::Allow { .. }) => {
+                eprintln!("lemnos: refused a pattern decision for request {id}");
+            }
+            None => {}
         }
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
         (self.on_event)(ServerEvent::Requested(request));
         // shortcut: a hook killed early (user answered in the terminal) is only noticed at timeout; poll the socket if stale cards annoy.
+        let wait = Duration::from_millis(self.wait_ms.load(Ordering::Relaxed));
         let (reply, source) = rx
-            .recv_timeout(self.wait)
+            .recv_timeout(wait)
             .unwrap_or((Reply::None, Source::TimeoutFallthrough));
         self.pending.lock().unwrap().remove(&id);
         let outcome = match reply {
@@ -426,7 +466,17 @@ mod tests {
         let tx = Mutex::new(tx);
         let s = HookServer::start_with_policy(
             Duration::from_millis(300),
-            |_| Some("Bash:anything *".into()),
+            |r| {
+                if r.input["command"] == "rm -rf ./build" {
+                    Some(Auto::DenyBudget {
+                        message: "cap".into(),
+                    })
+                } else {
+                    Some(Auto::Allow {
+                        pattern_id: "Bash:anything *".into(),
+                    })
+                }
+            },
             move |e| {
                 let _ = tx.lock().unwrap().send(e);
             },
@@ -444,9 +494,43 @@ mod tests {
         assert!(out.contains(r#""behavior":"allow""#));
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ServerEvent::AutoAllowed { pattern_id, .. } if pattern_id == "Bash:anything *"
+            ServerEvent::Auto { source: Source::Pattern { pattern_id }, .. } if pattern_id == "Bash:anything *"
         ));
         assert_eq!(s.pending_count(), 0);
+    }
+
+    #[test]
+    fn a_budget_deny_answers_with_its_message_and_source() {
+        let (_s, rx, dir) = permissive();
+        let out: Value =
+            serde_json::from_str(&run_hook(&payload("rm -rf ./build"), &dir.runtime()).unwrap())
+                .unwrap();
+        assert_eq!(
+            out["hookSpecificOutput"]["decision"],
+            serde_json::json!({ "behavior": "deny", "message": "cap" })
+        );
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ServerEvent::Auto {
+                outcome: Outcome::Denied,
+                source: Source::BudgetCap,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_wait_can_change_while_running() {
+        let (s, rx, dir) = server(60_000);
+        s.set_wait(Duration::from_millis(200));
+        s.write_runtime_file(&dir.runtime()).unwrap();
+        let hook = hook_in_background(&dir);
+        next_request(&rx);
+        assert_eq!(
+            hook.join().unwrap(),
+            None,
+            "fell through after the new, shorter wait"
+        );
     }
 
     #[test]

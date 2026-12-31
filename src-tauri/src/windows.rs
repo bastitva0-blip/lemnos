@@ -5,7 +5,7 @@ use crate::tray_icon::{self, Beacon};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, Rect, Runtime, WebviewUrl, WebviewWindow,
@@ -31,7 +31,7 @@ pub struct PopoverState {
     icon: Mutex<Option<(Beacon, usize, bool)>>,
 }
 
-pub fn create<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<()> {
+pub fn create(app: &AppHandle, hidden: bool) -> tauri::Result<()> {
     app.manage(PopoverState::default());
 
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
@@ -73,8 +73,20 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<()>
     });
 
     let open = MenuItem::with_id(app, "open", "Open Lemnos", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "Pause alerts", true, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open,
+            &settings,
+            &pause,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    app.manage(PauseItem(pause));
     let idle = icon_image(Beacon::Idle, 0, dark_taskbar(app));
     #[cfg(target_os = "macos")]
     let builder = TrayIconBuilder::with_id(TRAY).icon_templated(idle);
@@ -86,6 +98,11 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<()>
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id().as_ref() {
             "open" => show_main(app),
+            "settings" => {
+                show_main(app);
+                let _ = tauri::Emitter::emit_to(app, MAIN, "navigate", "settings");
+            }
+            "pause" => crate::ipc::toggle_pause(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -102,6 +119,15 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> tauri::Result<()>
         })
         .build(app)?;
     Ok(())
+}
+
+struct PauseItem(CheckMenuItem<tauri::Wry>);
+
+/// Keeps the tray's "Pause alerts" tick in step with settings.
+pub fn set_pause_checked(app: &AppHandle, paused: bool) {
+    if let Some(item) = app.try_state::<PauseItem>() {
+        let _ = item.0.set_checked(paused);
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
