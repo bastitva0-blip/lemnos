@@ -49,9 +49,24 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - run: npx tauri build --bundles app
-      - name: lemnos-hook is inside Lemnos.app
-        run: test -x src-tauri/target/release/bundle/macos/Lemnos.app/Contents/MacOS/lemnos-hook
+      # Same universal build as the release workflow, including its hook merge step.
+      - name: Universal lemnos-hook
+        working-directory: src-tauri
+        run: |
+          cargo build --release --bin lemnos-hook --target aarch64-apple-darwin
+          cargo build --release --bin lemnos-hook --target x86_64-apple-darwin
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/lemnos-hook \
+            target/aarch64-apple-darwin/release/lemnos-hook target/x86_64-apple-darwin/release/lemnos-hook
+      - run: npx tauri build --target universal-apple-darwin --bundles app
+      - name: lemnos-hook is inside Lemnos.app for both architectures
+        run: |
+          hook=src-tauri/target/universal-apple-darwin/release/bundle/macos/Lemnos.app/Contents/MacOS/lemnos-hook
+          test -x "$hook"
+          lipo -archs "$hook" | grep -q arm64
+          lipo -archs "$hook" | grep -q x86_64

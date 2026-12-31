@@ -3,9 +3,19 @@ name: release
 on:
   push:
     tags: ['v*']
+  # Rebuilds an existing tag's code into its draft release, using this workflow as it is on
+  # the branch it runs from (for a fix to the build itself, without moving the tag).
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag, e.g. v1.0.0-rc.1'
+        required: true
 
 permissions:
   contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -20,6 +30,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/setup-node@v5
         with:
           node-version: lts/*
@@ -31,6 +43,17 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # A universal build merges only the main binary for both architectures; the hook
+      # program is merged here, where the bundler expects it.
+      - name: Universal lemnos-hook
+        if: matrix.os == 'macos-latest'
+        working-directory: src-tauri
+        run: |
+          cargo build --release --bin lemnos-hook --target aarch64-apple-darwin
+          cargo build --release --bin lemnos-hook --target x86_64-apple-darwin
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/lemnos-hook \
+            target/aarch64-apple-darwin/release/lemnos-hook target/x86_64-apple-darwin/release/lemnos-hook
       # Unsigned builds for v1: .msi/.exe on Windows, universal .dmg on macOS.
       # A tag with "-" (v1.0.0-rc.1) is a pre-release: still a draft, marked pre-release, and
       # Windows builds only the .exe, since MSI versions must be numbers only.
@@ -38,8 +61,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Lemnos ${{ github.ref_name }}'
+          tagName: ${{ env.TAG }}
+          releaseName: 'Lemnos ${{ env.TAG }}'
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          args: ${{ matrix.os == 'windows-latest' && contains(github.ref_name, '-') && '--bundles nsis' || matrix.args }}
+          prerelease: ${{ contains(env.TAG, '-') }}
+          args: ${{ matrix.os == 'windows-latest' && contains(env.TAG, '-') && '--bundles nsis' || matrix.args }}
+      - name: lemnos-hook is inside Lemnos.app for both architectures
+        if: matrix.os == 'macos-latest'
+        run: |
+          hook=src-tauri/target/universal-apple-darwin/release/bundle/macos/Lemnos.app/Contents/MacOS/lemnos-hook
+          test -x "$hook"
+          lipo -archs "$hook" | grep -q arm64
+          lipo -archs "$hook" | grep -q x86_64
