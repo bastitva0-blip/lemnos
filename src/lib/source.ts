@@ -13,5 +13,7 @@ export function sourceLabel(s: Source): string {
       return 'no answer in time';
     case 'app_closed':
       return 'Lemnos was closed';
+    case 'budget_cap':
+      return 'spend cap reached';
   }
 }

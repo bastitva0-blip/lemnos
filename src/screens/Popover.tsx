@@ -1,7 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '@tauri-apps/api/core';
 import { useEffect, useRef } from 'react';
-import { Button, Kbd, SessionRow } from '../components/ui';
+import { Button, Kbd, SessionRow, SpendBar } from '../components/ui';
 import { usd } from '../lib/format';
 import { fitPopover, openMain, openSession } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
@@ -10,6 +10,7 @@ import { useSnapshot } from '../lib/useSnapshot';
 import { listState } from '../lib/listState';
 import { decide, keyboardTarget, markSeen } from '../lib/approve';
 import { ListPlaceholder } from './states';
+import { isEstimate, usePrefs } from '../lib/prefs';
 
 export default function Popover() {
   const { snap, now } = useSnapshot();
@@ -25,6 +26,7 @@ export default function Popover() {
   }, []);
 
   const state = listState(snap);
+  const [prefs] = usePrefs();
   const active = snap?.sessions.filter((s) => s.status !== 'done') ?? [];
   const rows = toRows(active, now);
   const target = keyboardTarget(rows);
@@ -45,12 +47,23 @@ export default function Popover() {
 
   return (
     <div ref={root} className="flex flex-col bg-bg p-3 text-fg">
-      <header className="flex items-baseline justify-between px-3 pb-3">
-        <p className="font-mono text-mono tabular-nums">
-          {snap ? usd(snap.totals.todayUsd) : '—'} <span className="text-fg2">today</span>
-        </p>
+      <header className="flex items-baseline justify-between gap-4 px-3 pb-3">
+        {snap && prefs?.dailyCapUsd != null ? (
+          <div className="min-w-0 flex-1">
+            <SpendBar
+              spent={snap.totals.todayUsd}
+              cap={prefs.dailyCapUsd}
+              label={isEstimate(prefs) ? 'today, API equivalent' : 'today'}
+            />
+          </div>
+        ) : (
+          <p className="font-mono text-mono tabular-nums">
+            {snap ? usd(snap.totals.todayUsd) : '—'} <span className="text-fg2">today</span>
+          </p>
+        )}
         {snap && <p className="font-mono text-mono-sm tabular-nums text-fg2">{usd(snap.totals.weekUsd)} this week</p>}
       </header>
+
       <div className="border-t border-line" />
 
       {state !== 'list' ? (

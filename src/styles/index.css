@@ -116,3 +116,8 @@ body {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* Native checkboxes, radios and sliders follow the monochrome tokens. */
+input {
+  accent-color: var(--text);
+}

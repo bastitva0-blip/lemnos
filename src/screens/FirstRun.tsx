@@ -3,15 +3,18 @@ import { useState } from 'react';
 import { Button, SectionLabel } from '../components/ui';
 import { firstRunDone, setAutostart } from '../lib/ipc';
 import type { Snapshot } from '../lib/types';
+import { usePrefs } from '../lib/prefs';
+import { BillingChoice } from './Preferences';
 import { ApprovalsSetup, AutostartToggle } from './Settings';
 
-const STEPS = ['Your sessions', 'Approvals', 'Startup'] as const;
+const STEPS = ['Your sessions', 'Approvals', 'Billing and startup'] as const;
 
 /** Three skippable steps, shown once. Settings can open it again. */
 export function FirstRun({ snap, onDone }: { snap: Snapshot | null; onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [autostart, setAuto] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [prefs, savePrefs] = usePrefs();
 
   const finish = async () => {
     if (isTauri()) {
@@ -71,9 +74,17 @@ export function FirstRun({ snap, onDone }: { snap: Snapshot | null; onDone: () =
       )}
 
       {step === 2 && (
-        <section className="space-y-2">
-          <AutostartToggle value={autostart} onChange={setAuto} />
-          <p className="text-small text-fg2">Off by default. You can change it later in Settings.</p>
+        <section className="space-y-6">
+          {prefs && (
+            <div className="space-y-1">
+              <BillingChoice value={prefs.billing} onChange={(billing) => savePrefs({ ...prefs, billing })} />
+              <p className="text-small text-fg2">Spend caps are optional; set them later in Settings.</p>
+            </div>
+          )}
+          <div className="space-y-2">
+            <AutostartToggle value={autostart} onChange={setAuto} />
+            <p className="text-small text-fg2">Off by default. You can change it later in Settings.</p>
+          </div>
         </section>
       )}
 

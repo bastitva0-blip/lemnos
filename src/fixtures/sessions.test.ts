@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costs, sessionDetail, sessions, totals } from './sessions';
+import { costBreakdown, costs, sessionDetail, sessions, totals } from './sessions';
 
 // The fixture header promises internally consistent numbers; screenshots and tests rely on it.
 const cents = (n: number) => Math.round(n * 100);
@@ -25,6 +25,17 @@ describe('fixtures/sessions', () => {
     for (const s of sessions) {
       expect(s.activity).toHaveLength(60);
       expect(Boolean(s.approval)).toBe(s.status === 'waiting');
+    }
+  });
+});
+
+describe('fixtures/costBreakdown', () => {
+  it('each split sums to its period total', () => {
+    const total = { today: costs.todayUsd, week: costs.weekUsd, month: costs.monthUsd };
+    for (const period of ['today', 'week', 'month'] as const) {
+      const b = costBreakdown[period];
+      expect(sumCents(b.byProject.map((x) => x.usd))).toBe(cents(total[period]));
+      expect(sumCents(b.byModel.map((x) => x.usd))).toBe(cents(total[period]));
     }
   });
 });

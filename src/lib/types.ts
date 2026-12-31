@@ -81,7 +81,8 @@ export type Source =
   | { kind: 'user_keyboard' }
   | { kind: 'pattern'; patternId: string }
   | { kind: 'timeout_fallthrough' }
-  | { kind: 'app_closed' };
+  | { kind: 'app_closed' }
+  | { kind: 'budget_cap' };
 
 /** The UI input behind a user decision. */
 export type UserInput = 'click' | 'keyboard';
@@ -114,6 +115,8 @@ export type HookStatus = (
 ) & {
   /** False when the settings entry points to a program that no longer exists. */
   programFound: boolean;
+  /** False when the installed timeout no longer fits the wait time in settings. */
+  timeoutMatches: boolean;
 };
 
 export interface Totals {
@@ -168,5 +171,41 @@ export interface SessionDetail {
 export interface Snapshot {
   sessions: Session[];
   totals: Totals;
+  costs: Costs;
   debug: DebugInfo;
+}
+
+export interface Slice {
+  name: string;
+  usd: number;
+}
+
+/** Spend in one period, largest first. */
+export interface Breakdown {
+  byProject: Slice[];
+  byModel: Slice[];
+}
+
+export interface Costs {
+  today: Breakdown;
+  week: Breakdown;
+  month: Breakdown;
+  /** Models with no price; their spend is left out of every total. */
+  unpricedModels: string[];
+}
+
+export type Theme = 'system' | 'light' | 'dark';
+export type Billing = 'api' | 'subscription';
+
+/** User settings, saved by the app. Caps are in USD; quiet hours are minutes after midnight. */
+export interface Prefs {
+  waitSecs: number;
+  theme: Theme;
+  pauseAlerts: boolean;
+  quietHours: { start: number; end: number } | null;
+  billing: Billing | null;
+  dailyCapUsd: number | null;
+  sessionCapUsd: number | null;
+  warnPct: number;
+  autoDenyAtCap: boolean;
 }

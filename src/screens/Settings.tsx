@@ -16,6 +16,8 @@ import {
 import { clock } from '../lib/format';
 import type { HistoryEntry, HookPlan, HookStatus, Outcome, Pattern, Snapshot } from '../lib/types';
 import { sourceLabel } from '../lib/source';
+import { usePrefs } from '../lib/prefs';
+import { Alerts, Appearance, Budget, WaitTime } from './Preferences';
 
 /** The exact change, line by line, before anything is written. */
 function Diff({ plan }: { plan: HookPlan }) {
@@ -31,7 +33,7 @@ function Diff({ plan }: { plan: HookPlan }) {
 }
 
 /** Hook status, preview and install. `start` opens a preview right away (Repair / Remove). */
-export function ApprovalsSetup({ start }: { start?: 'install' | 'remove' }) {
+export function ApprovalsSetup({ start, waitSecs = 30 }: { start?: 'install' | 'remove'; waitSecs?: number }) {
   const [status, setStatus] = useState<HookStatus | null>(null);
   const [plan, setPlan] = useState<{ install: boolean; plan: HookPlan } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function ApprovalsSetup({ start }: { start?: 'install' | 'remove' }) {
         (e: unknown) => setNote(String(e)),
       );
     }
-  }, [start]);
+  }, [start, waitSecs]);
   const confirm = () => {
     if (!plan) return;
     setBusy(true);
@@ -76,9 +78,9 @@ export function ApprovalsSetup({ start }: { start?: 'install' | 'remove' }) {
   return (
     <div className="space-y-4">
       <p className="max-w-prose text-body">
-        Lemnos answers Claude Code permission prompts through a hook in your Claude Code settings. A request waits 30
-        seconds in Lemnos; if nobody answers, or Lemnos is not running, Claude Code asks in its terminal as usual.
-        Lemnos never approves on its own.
+        Lemnos answers Claude Code permission prompts through a hook in your Claude Code settings. A request waits{' '}
+        {waitSecs} seconds in Lemnos; if nobody answers, or Lemnos is not running, Claude Code asks in its terminal as
+        usual. Lemnos never approves on its own, except for commands you chose to always allow.
       </p>
       <p className="text-small">
         Status:{' '}
@@ -87,9 +89,11 @@ export function ApprovalsSetup({ start }: { start?: 'install' | 'remove' }) {
             ? 'Checking…'
             : !status.programFound
               ? 'Broken: the hook points to a program that no longer exists'
-              : installed
-                ? 'Hook installed'
-                : 'Not installed'}
+              : installed && !status.timeoutMatches
+                ? `Hook installed; its timeout needs updating to ${waitSecs + 10} s`
+                : installed
+                  ? 'Hook installed'
+                  : 'Not installed'}
         </span>
       </p>
 
@@ -241,13 +245,31 @@ export function Settings({
   start?: 'install' | 'remove';
   onShowWelcome?: () => void;
 }) {
+  const [prefs, save] = usePrefs();
   return (
     <div className="space-y-8">
       <h1 className="text-title font-semibold">Settings</h1>
-      <section>
+      <section className="space-y-4">
         <SectionLabel>Approvals</SectionLabel>
-        <ApprovalsSetup start={start} />
+        {prefs && <WaitTime prefs={prefs} save={save} />}
+        <ApprovalsSetup start={start} waitSecs={prefs?.waitSecs} />
       </section>
+      {prefs && (
+        <>
+          <section className="space-y-3">
+            <SectionLabel>Budget</SectionLabel>
+            <Budget prefs={prefs} save={save} />
+          </section>
+          <section className="space-y-3">
+            <SectionLabel>Alerts</SectionLabel>
+            <Alerts prefs={prefs} save={save} />
+          </section>
+          <section className="space-y-3">
+            <SectionLabel>Appearance</SectionLabel>
+            <Appearance prefs={prefs} save={save} />
+          </section>
+        </>
+      )}
       <section>
         <SectionLabel>Startup</SectionLabel>
         <Autostart />

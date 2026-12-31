@@ -2,7 +2,8 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavItem } from '../components/ui';
 import { supportedAgents } from '../lib/agents';
-import { firstRunNeeded, onOpenSession } from '../lib/ipc';
+import { firstRunNeeded, onNavigate, onOpenSession } from '../lib/ipc';
+import { Costs } from './Costs';
 import { detectPlatform } from '../lib/platform';
 import { useSnapshot } from '../lib/useSnapshot';
 import { SessionDetail } from './SessionDetail';
@@ -12,11 +13,19 @@ import { FirstRun } from './FirstRun';
 import { HookBanner } from './HookBanner';
 import { TitleBar } from './TitleBar';
 
-export default function MainWindow({ initialSession = null }: { initialSession?: string | null }) {
+export default function MainWindow({
+  initialSession = null,
+  initialScreen = null,
+}: {
+  initialSession?: string | null;
+  initialScreen?: string | null;
+}) {
   const platform = detectPlatform();
   const { snap, now } = useSnapshot();
   const [open, setOpen] = useState<string | null>(initialSession);
-  const [screen, setScreen] = useState<'sessions' | 'settings'>('sessions');
+  const [screen, setScreen] = useState<'sessions' | 'costs' | 'settings'>(
+    initialScreen === 'costs' || initialScreen === 'settings' ? initialScreen : 'sessions',
+  );
   const [welcome, setWelcome] = useState(false);
   const [fix, setFix] = useState<'install' | 'remove' | undefined>(undefined);
 
@@ -53,8 +62,16 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
   useEffect(() => {
     if (!isTauri()) return;
     const unlisten = onOpenSession(show);
+    const unnav = onNavigate((s) => {
+      if (s === 'settings') {
+        setFix(undefined);
+        setWelcome(false);
+        setScreen('settings');
+      }
+    });
     return () => {
       unlisten.then((u) => u());
+      unnav.then((u) => u());
     };
   }, [show]);
 
@@ -70,6 +87,15 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           <NavItem selected={screen === 'sessions'} count={snap?.totals.sessions} onClick={back}>
             Sessions
           </NavItem>
+          <NavItem
+            selected={screen === 'costs'}
+            onClick={() => {
+              setWelcome(false);
+              setScreen('costs');
+            }}
+          >
+            Costs
+          </NavItem>
           <NavItem selected={screen === 'settings'} onClick={() => settings()}>
             Settings
           </NavItem>
@@ -83,6 +109,8 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
         >
           {welcome ? (
             <FirstRun snap={snap} onDone={back} />
+          ) : screen === 'costs' ? (
+            <Costs snap={snap} />
           ) : screen === 'settings' ? (
             <Settings key={fix ?? 'plain'} snap={snap} start={fix} onShowWelcome={() => setWelcome(true)} />
           ) : open ? (

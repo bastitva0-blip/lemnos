@@ -215,6 +215,66 @@ export const costs = {
   ],
 } as const;
 
+/** Spend by project and model for the Costs screen. Each list sums to the period's total. */
+export const costBreakdown = {
+  today: {
+    byProject: sessions.map((s) => ({ name: s.project, usd: s.costUsd })).sort((a, b) => b.usd - a.usd),
+    byModel: [...costs.byModel].sort((a, b) => b.usd - a.usd).map((m) => ({ name: m.model, usd: m.usd })),
+  },
+  week: {
+    byProject: [
+      { name: 'pixel-synth', usd: 14.2 },
+      { name: 'api-refactor', usd: 12.85 },
+      { name: 'auth-migration', usd: 9.6 },
+      { name: 'tiny-raytracer', usd: 8.45 },
+      { name: 'billing-webhook', usd: 6.3 },
+      { name: 'geo-tiles', usd: 4.1 },
+      { name: 'docs-sync', usd: 1.9 },
+      { name: 'legacy-parser', usd: 1.15 },
+      { name: 'forge-cli', usd: 0.35 },
+    ],
+    byModel: [
+      { name: 'Opus', usd: 34.1 },
+      { name: 'Sonnet', usd: 14.85 },
+      { name: 'Fable', usd: 8.45 },
+      { name: 'Haiku', usd: 1.5 },
+    ],
+  },
+  month: {
+    byProject: [
+      { name: 'pixel-synth', usd: 52.4 },
+      { name: 'api-refactor', usd: 47.3 },
+      { name: 'auth-migration', usd: 38.15 },
+      { name: 'tiny-raytracer', usd: 24.9 },
+      { name: 'billing-webhook', usd: 21.75 },
+      { name: 'geo-tiles', usd: 14.6 },
+      { name: 'legacy-parser', usd: 8.2 },
+      { name: 'docs-sync', usd: 5.1 },
+      { name: 'forge-cli', usd: 2.2 },
+    ],
+    byModel: [
+      { name: 'Opus', usd: 121.45 },
+      { name: 'Sonnet', usd: 61.1 },
+      { name: 'Fable', usd: 24.9 },
+      { name: 'Haiku', usd: 7.15 },
+    ],
+  },
+  unpricedModels: [] as string[],
+};
+
+/** Sample settings: subscription billing with a daily cap, so the spend bar shows. */
+export const fixturePrefs = {
+  waitSecs: 30,
+  theme: 'system' as const,
+  pauseAlerts: false,
+  quietHours: { start: 22 * 60, end: 8 * 60 },
+  billing: 'subscription' as const,
+  dailyCapUsd: totals.dailyCapUsd,
+  sessionCapUsd: 5,
+  warnPct: 80,
+  autoDenyAtCap: false,
+};
+
 /** Turn history for the session detail screen. Turn costs sum to the session's costUsd. */
 export const sessionDetail = {
   sessionId: 's-auth-migration',

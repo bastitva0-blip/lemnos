@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { HistoryEntry, HookPlan, HookStatus, Pattern, SessionDetail, Snapshot, UserInput } from './types';
+import type { HistoryEntry, HookPlan, HookStatus, Pattern, Prefs, SessionDetail, Snapshot, UserInput } from './types';
 
 export const getSnapshot = () => invoke<Snapshot>('get_snapshot');
 export const getSessionDetail = (id: string) => invoke<SessionDetail | null>('get_session_detail', { id });
@@ -22,6 +22,14 @@ export const hooksStatus = () => invoke<HookStatus>('hooks_status');
 export const hooksPreview = (install: boolean) => invoke<HookPlan>('hooks_preview', { install });
 /** Writes exactly the previewed text; fails if the file changed since the preview. Returns the backup path. */
 export const hooksApply = (install: boolean, after: string) => invoke<string | null>('hooks_apply', { install, after });
+export const getPrefs = () => invoke<Prefs>('get_prefs');
+/** Saves settings; resolves with them as stored (values brought into range). */
+export const setPrefs = (prefs: Prefs) => invoke<Prefs>('set_prefs', { prefs });
+export const onPrefsUpdate = (cb: (p: Prefs) => void): Promise<UnlistenFn> =>
+  listen<Prefs>('prefs:update', (e) => cb(e.payload));
+/** The tray asks the main window to show a screen. */
+export const onNavigate = (cb: (screen: string) => void): Promise<UnlistenFn> =>
+  listen<string>('navigate', (e) => cb(e.payload));
 export const fitPopover = (height: number) => invoke<void>('fit_popover', { height });
 export const openMain = () => invoke<void>('open_main');
 

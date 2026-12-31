@@ -1,6 +1,6 @@
 // Adapts the fixture dataset to the IPC shapes, for screens rendered with ?fixtures=1.
 import type { Session, SessionDetail, Snapshot } from '../lib/types';
-import { claudeCodeCapabilities, costs, fakeAgent, sessionDetail, sessions } from './sessions';
+import { claudeCodeCapabilities, costBreakdown, costs, fakeAgent, sessionDetail, sessions } from './sessions';
 
 const iso = (secAgo: number, now: number) => new Date(now - secAgo * 1000).toISOString();
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
@@ -70,6 +70,7 @@ export function fixtureSnapshot(now = Date.now()): Snapshot {
       monthUsd: costs.monthUsd,
       incomplete: false,
     },
+    costs: costBreakdown,
     debug: { roots: [], files: 0, lines: 0, skippedLines: 0, missingRoots: [], unreadable: [] },
   };
 }
