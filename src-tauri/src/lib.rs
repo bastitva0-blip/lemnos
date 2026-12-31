@@ -1,3 +1,4 @@
+pub mod approvals;
 pub mod hook_protocol;
 pub mod hook_server;
 pub mod hooks_installer;
@@ -51,18 +52,32 @@ pub fn run() {
                 store::Store::new(pricing::Pricing::bundled()),
             );
             app.manage(engine.clone());
-            ipc::start(app.handle().clone(), engine);
+            let approvals = ipc::Approvals::start(engine.clone());
+            app.manage(approvals.clone());
+            ipc::start(app.handle().clone(), engine, approvals);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ipc::get_snapshot,
             ipc::get_session_detail,
             ipc::rescan,
+            ipc::decide_approval,
+            ipc::hooks_status,
+            ipc::hooks_preview,
+            ipc::hooks_apply,
             windows::fit_popover,
             windows::open_main,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event
+                && let Some(f) = hook_protocol::runtime_file()
+            {
+                // A stale file is harmless (the hook falls through), but leave nothing behind.
+                let _ = std::fs::remove_file(f);
+            }
+        });
 }
 
 /// Turns on launch at login once, after the user opted in. Never again after that, so a user

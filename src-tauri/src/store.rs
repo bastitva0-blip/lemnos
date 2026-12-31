@@ -360,6 +360,7 @@ fn to_session(store: &Store, id: &str, a: &Agg, now: DateTime<Utc>) -> Session {
             .or_else(|| a.first_prompt.clone()),
         turn_count: a.turns.back().map_or(0, |t| t.index),
         last_turn_error: a.turns.back().is_some_and(|t| t.error.is_some()),
+        pending_approval: None,
         project_path: a.project_path.clone(),
         model_family: a.model.as_deref().and_then(model_family),
         model: a.model.clone(),

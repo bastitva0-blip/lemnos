@@ -29,6 +29,14 @@ pub fn default_roots(override_dir: Option<&Path>) -> Vec<PathBuf> {
     )
 }
 
+/// Claude Code's user settings file: `$CLAUDE_CONFIG_DIR/settings.json`, else `<home>/.claude/settings.json`.
+pub fn claude_settings_file() -> Option<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir).join("settings.json")),
+        None => dirs::home_dir().map(|h| h.join(".claude").join("settings.json")),
+    }
+}
+
 /// Session id for a transcript file under `root`.
 ///
 /// `<root>/<project>/<id>.jsonl` is the main transcript. Anything deeper under

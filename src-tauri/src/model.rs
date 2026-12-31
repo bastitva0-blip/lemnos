@@ -83,6 +83,21 @@ pub struct Session {
     pub turn_count: u32,
     /// The most recent turn ended with a failed tool call or API error.
     pub last_turn_error: bool,
+    /// A permission request from this session waiting in Lemnos.
+    pub pending_approval: Option<PendingApproval>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingApproval {
+    pub id: u64,
+    pub tool: String,
+    /// What the agent wants to do, e.g. "Running git push".
+    pub label: String,
+    /// The full shell command, if it is one.
+    pub command: Option<String>,
+    pub risk: crate::risk::Risk,
+    pub received_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

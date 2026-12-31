@@ -22,11 +22,11 @@ impl AgentSource for ClaudeCodeSource {
     }
 
     fn capabilities(&self) -> Capabilities {
-        // Approvals turn on once the hook server exists.
+        // Approvals go through the PermissionRequest hook; sending messages is not supported yet.
         Capabilities {
             monitor: true,
             cost: true,
-            approve: false,
+            approve: true,
             send_message: false,
         }
     }
@@ -299,11 +299,11 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_monitors_and_prices_but_cannot_approve_or_send_yet() {
+    fn claude_code_monitors_prices_and_approves_but_cannot_send_yet() {
         let src = ClaudeCodeSource { override_dir: None };
         let c = src.capabilities();
-        assert!(c.monitor && c.cost);
-        assert!(!c.approve && !c.send_message);
+        assert!(c.monitor && c.cost && c.approve);
+        assert!(!c.send_message);
         assert!(src.send_message("s", "hi").is_err());
     }
 
