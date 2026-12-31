@@ -50,7 +50,11 @@ export function History({
             {shown.map((s) => (
               <tr key={s.id} className="border-b border-line hover:bg-s1">
                 <td className="max-w-[18rem] py-2 pr-4">
-                  <button onClick={() => onOpen(s.id)} className="w-full truncate text-left font-medium">
+                  <button
+                    type="button"
+                    onClick={() => onOpen(s.id)}
+                    className="-my-2 w-full truncate py-2 text-left font-medium"
+                  >
                     {s.title ?? 'Untitled session'}
                   </button>
                 </td>

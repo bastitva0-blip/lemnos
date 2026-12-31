@@ -94,14 +94,14 @@ export function Costs({ snap }: { snap: Snapshot | null }) {
         </p>
       )}
 
-      <div role="tablist" aria-label="Period" className="flex gap-1">
+      <div role="group" aria-label="Period" className="flex gap-1">
         {PERIODS.map((p) => (
           <button
             key={p.id}
-            role="tab"
-            aria-selected={period === p.id}
+            type="button"
+            aria-pressed={period === p.id}
             onClick={() => setPeriod(p.id)}
-            className={`rounded-md px-3 py-1 text-small ${period === p.id ? 'bg-s2 font-medium text-fg' : 'text-fg2'}`}
+            className={`h-7 rounded-md px-3 text-small ${period === p.id ? 'bg-s2 font-medium text-fg' : 'text-fg2'}`}
           >
             {p.label}
           </button>
