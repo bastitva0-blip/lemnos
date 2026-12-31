@@ -66,6 +66,8 @@ Lemnos shows a desktop notification for each new permission request, an error, a
 
 Windows 10 or later, macOS 14 or later.
 
+**Resource use**, measured on Windows 11 with 20 sessions: about 119 MB of memory while Lemnos sits in the tray (155 MB with the window open) and close to 0 % CPU. Most of that memory is Microsoft's WebView2, which draws the window; Lemnos's own process uses about 9 MB. The download is about 2 MB and the app about 6 MB.
+
 ## FAQ
 
 **Does Lemnos send my code anywhere?** No. It reads your agents' log files locally. The only network call is the phone alert you can turn on, and it carries no file contents.
