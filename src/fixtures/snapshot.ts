@@ -31,7 +31,7 @@ function toSession(s: (typeof sessions)[number], now: number): Session {
     lastTurnError: s.status === 'error',
     pendingApproval: s.approval
       ? {
-          id: 1,
+          id: Number(s.approval.id.replace(/\D/g, '')),
           tool: s.approval.tool,
           label: s.lastAction ?? 'Waiting for approval',
           command: s.approval.command,
@@ -53,7 +53,11 @@ export function fixtureFakeAgentSession(now = Date.now()): Session {
 }
 
 export function fixtureSnapshot(now = Date.now()): Snapshot {
-  const list = sessions.map((s) => toSession(s, now));
+  // Same order as the app: waiting, error, running, idle, done; newest first within each.
+  const rank = { waiting: 0, error: 1, running: 2, idle: 3, done: 4 } as const;
+  const list = sessions
+    .map((s) => toSession(s, now))
+    .sort((a, b) => rank[a.status] - rank[b.status] || Date.parse(b.lastActivityAt!) - Date.parse(a.lastActivityAt!));
   return {
     sessions: list,
     totals: {

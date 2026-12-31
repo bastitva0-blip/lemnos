@@ -14,7 +14,7 @@ export interface FixtureSession {
   /** Session title as the logs give it (user-set, agent-generated, or first prompt). */
   title: string;
   projectPath: { windows: string; macos: string };
-  model: 'Opus' | 'Sonnet' | 'Haiku';
+  model: 'Fable' | 'Opus' | 'Sonnet' | 'Haiku';
   status: Status;
   lastAction: string;
   costUsd: number;
@@ -126,26 +126,92 @@ export const sessions: FixtureSession[] = [
     activity: flat(0),
     error: 'cargo test failed: 2 tests failed in parser::tests',
   },
+  {
+    id: 's-raytracer',
+    project: 'tiny-raytracer',
+    title: 'Add BVH acceleration to the ray tracer',
+    projectPath: { windows: 'C:\\dev\\tiny-raytracer', macos: '~/dev/tiny-raytracer' },
+    model: 'Fable',
+    status: 'waiting',
+    lastAction: 'Running git push',
+    costUsd: 1.86,
+    contextPct: 57,
+    lastActivitySecAgo: 41,
+    turn: 9,
+    activity: flat(0),
+    approval: {
+      id: 'a-002',
+      tool: 'Bash',
+      command: 'git push --force origin feature/bvh',
+      risk: 'high',
+      reason: 'Rewrites or discards git history',
+      why: 'Rebased onto main to squash the WIP commits; the branch needs a force push.',
+      filesTouched: [],
+    },
+  },
+  {
+    id: 's-pixel-synth',
+    project: 'pixel-synth',
+    title: 'Build a WebAudio synth with a step sequencer',
+    projectPath: { windows: 'C:\\dev\\pixel-synth', macos: '~/dev/pixel-synth' },
+    model: 'Opus',
+    status: 'running',
+    lastAction: 'Editing src/audio/sequencer.ts',
+    costUsd: 3.27,
+    contextPct: 71,
+    lastActivitySecAgo: 3,
+    turn: 14,
+    activity: wave(55, 20, 9),
+  },
+  {
+    id: 's-geo-tiles',
+    project: 'geo-tiles',
+    title: 'Speed up vector tile rendering',
+    projectPath: { windows: 'C:\\dev\\geo-tiles', macos: '~/dev/geo-tiles' },
+    model: 'Sonnet',
+    status: 'running',
+    lastAction: 'Running cargo bench --bench tiles',
+    costUsd: 0.88,
+    contextPct: 33,
+    lastActivitySecAgo: 15,
+    turn: 6,
+    activity: wave(30, 12, 5),
+  },
+  {
+    id: 's-forge-cli',
+    project: 'forge-cli',
+    title: 'Add shell completions to the CLI',
+    projectPath: { windows: 'C:\\dev\\forge-cli', macos: '~/dev/forge-cli' },
+    model: 'Haiku',
+    status: 'done',
+    lastAction: 'Editing completions/forge.zsh',
+    costUsd: 0.21,
+    contextPct: 12,
+    lastActivitySecAgo: 2 * 3600,
+    turn: 4,
+    activity: flat(0),
+  },
 ];
 
 export const totals = {
-  sessions: 5,
-  waiting: 1,
-  running: 2,
-  todayUsd: 4.82, // 2.14 + 1.42 + 0.94 + 0.18 + 0.14
+  sessions: 9,
+  waiting: 2,
+  running: 4,
+  todayUsd: 11.04, // 2.14 + 1.42 + 0.94 + 0.18 + 0.14 + 1.86 + 3.27 + 0.88 + 0.21
   dailyCapUsd: 15.0,
   sessionsDiscovered: 14,
 } as const;
 
 export const costs = {
-  todayUsd: 4.82,
-  weekUsd: 31.6,
-  monthUsd: 118.4,
-  apiEquivalentMonthUsd: 118.4,
+  todayUsd: 11.04,
+  weekUsd: 58.9,
+  monthUsd: 214.6,
+  apiEquivalentMonthUsd: 214.6,
   byModel: [
-    { model: 'Opus', usd: 3.08 },
-    { model: 'Sonnet', usd: 1.56 },
-    { model: 'Haiku', usd: 0.18 },
+    { model: 'Fable', usd: 1.86 },
+    { model: 'Opus', usd: 6.35 },
+    { model: 'Sonnet', usd: 2.44 },
+    { model: 'Haiku', usd: 0.39 },
   ],
 } as const;
 
