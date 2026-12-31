@@ -114,7 +114,7 @@ pub fn summarize_command(cmd: &str, cwd: Option<&str>) -> String {
     truncate(&out.join(" "), 60)
 }
 
-fn is_env_assignment(w: &str) -> bool {
+pub(crate) fn is_env_assignment(w: &str) -> bool {
     match w.split_once('=') {
         Some((k, _)) => {
             !k.is_empty()
@@ -126,7 +126,7 @@ fn is_env_assignment(w: &str) -> bool {
 }
 
 /// Whitespace-separated words; quotes group words and are removed.
-fn tokens(s: &str) -> Vec<String> {
+pub(crate) fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
@@ -170,7 +170,7 @@ fn short_path(p: &str, cwd: Option<&str>) -> String {
     }
 }
 
-fn file_name(p: &str) -> &str {
+pub(crate) fn file_name(p: &str) -> &str {
     let trimmed = p.trim_end_matches(['/', '\\']);
     trimmed
         .rsplit(['/', '\\'])

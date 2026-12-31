@@ -3,6 +3,7 @@ pub mod model;
 pub mod parser;
 pub mod paths;
 pub mod pricing;
+pub mod risk;
 pub mod store;
 pub mod tray_icon;
 pub mod watcher;
