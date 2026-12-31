@@ -12,6 +12,10 @@ export const alwaysAllow = (id: number, matcher: string) => invoke<void>('always
 export const listPatterns = () => invoke<Pattern[]>('list_patterns');
 export const removePattern = (tool: string, matcher: string) => invoke<void>('remove_pattern', { tool, matcher });
 export const approvalHistory = () => invoke<HistoryEntry[]>('approval_history');
+export const getAutostart = () => invoke<boolean>('get_autostart');
+export const setAutostart = (enabled: boolean) => invoke<void>('set_autostart', { enabled });
+export const firstRunNeeded = () => invoke<boolean>('first_run_needed');
+export const firstRunDone = () => invoke<void>('first_run_done');
 export const hooksStatus = () => invoke<HookStatus>('hooks_status');
 export const hooksPreview = (install: boolean) => invoke<HookPlan>('hooks_preview', { install });
 /** Writes exactly the previewed text; fails if the file changed since the preview. Returns the backup path. */

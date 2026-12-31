@@ -97,7 +97,12 @@ export interface HookPlan {
   otherHooks: number;
 }
 
-export type HookStatus = { state: 'notInstalled' } | { state: 'installed'; command: string; timeout: number | null };
+export type HookStatus = (
+  { state: 'notInstalled' } | { state: 'installed'; command: string; timeout: number | null }
+) & {
+  /** False when the settings entry points to a program that no longer exists. */
+  programFound: boolean;
+};
 
 export interface Totals {
   sessions: number;

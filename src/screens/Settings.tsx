@@ -2,7 +2,16 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Button, SectionLabel } from '../components/ui';
 import { RiskBadge } from '../components/ui';
-import { approvalHistory, hooksApply, hooksPreview, hooksStatus, listPatterns, removePattern } from '../lib/ipc';
+import {
+  approvalHistory,
+  getAutostart,
+  hooksApply,
+  hooksPreview,
+  hooksStatus,
+  listPatterns,
+  removePattern,
+  setAutostart,
+} from '../lib/ipc';
 import { clock } from '../lib/format';
 import type { HistoryEntry, HookPlan, HookStatus, Outcome, Pattern, Snapshot } from '../lib/types';
 
@@ -19,17 +28,14 @@ function Diff({ plan }: { plan: HookPlan }) {
   );
 }
 
-function ApprovalsSetup() {
+/** Hook status, preview and install. `start` opens a preview right away (Repair / Remove). */
+export function ApprovalsSetup({ start }: { start?: 'install' | 'remove' }) {
   const [status, setStatus] = useState<HookStatus | null>(null);
   const [plan, setPlan] = useState<{ install: boolean; plan: HookPlan } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = () => hooksStatus().then(setStatus, (e: unknown) => setNote(String(e)));
-  useEffect(() => {
-    if (isTauri()) void refresh();
-  }, []);
-
   const preview = (install: boolean) => {
     setNote(null);
     hooksPreview(install).then(
@@ -37,6 +43,17 @@ function ApprovalsSetup() {
       (e: unknown) => setNote(String(e)),
     );
   };
+  useEffect(() => {
+    if (!isTauri()) return;
+    void hooksStatus().then(setStatus, (e: unknown) => setNote(String(e)));
+    if (start) {
+      const install = start === 'install';
+      hooksPreview(install).then(
+        (p) => setPlan({ install, plan: p }),
+        (e: unknown) => setNote(String(e)),
+      );
+    }
+  }, [start]);
   const confirm = () => {
     if (!plan) return;
     setBusy(true);
@@ -64,14 +81,20 @@ function ApprovalsSetup() {
       <p className="text-small">
         Status:{' '}
         <span className="font-medium">
-          {status === null ? 'Checking…' : installed ? 'Hook installed' : 'Not installed'}
+          {status === null
+            ? 'Checking…'
+            : !status.programFound
+              ? 'Broken: the hook points to a program that no longer exists'
+              : installed
+                ? 'Hook installed'
+                : 'Not installed'}
         </span>
       </p>
 
       {plan === null ? (
         <div className="flex gap-2">
           <Button variant="primary" onClick={() => preview(true)}>
-            {installed ? 'Preview update' : 'Preview install'}
+            {status && !status.programFound ? 'Preview repair' : installed ? 'Preview update' : 'Preview install'}
           </Button>
           {installed && <Button onClick={() => preview(false)}>Preview removal</Button>}
         </div>
@@ -166,13 +189,61 @@ function History({ snap }: { snap: Snapshot | null }) {
   );
 }
 
-export function Settings({ snap = null }: { snap?: Snapshot | null }) {
+/** Launch at login: off unless the user turns it on. */
+export function AutostartToggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-body">
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+      Start Lemnos when I log in
+    </label>
+  );
+}
+
+function Autostart() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (isTauri()) getAutostart().then(setOn, () => setOn(false));
+  }, []);
+  if (!isTauri() || on === null) return null;
+  const change = (v: boolean) =>
+    setAutostart(v).then(
+      () => (setOn(v), setNote(null)),
+      (e: unknown) => setNote(String(e)),
+    );
+  return (
+    <div className="space-y-2">
+      <AutostartToggle value={on} onChange={change} />
+      {note && <p className="text-small">{note}</p>}
+    </div>
+  );
+}
+
+export function Settings({
+  snap = null,
+  start,
+  onShowWelcome,
+}: {
+  snap?: Snapshot | null;
+  /** Opens the hook preview right away (from the broken-hook banner). */
+  start?: 'install' | 'remove';
+  onShowWelcome?: () => void;
+}) {
   return (
     <div className="space-y-8">
       <h1 className="text-title font-semibold">Settings</h1>
       <section>
         <SectionLabel>Approvals</SectionLabel>
-        <ApprovalsSetup />
+        <ApprovalsSetup start={start} />
+      </section>
+      <section>
+        <SectionLabel>Startup</SectionLabel>
+        <Autostart />
+        {onShowWelcome && (
+          <Button variant="tertiary" className="-ml-4 mt-2" onClick={onShowWelcome}>
+            Show the welcome steps again
+          </Button>
+        )}
       </section>
       <section>
         <SectionLabel>Always allowed</SectionLabel>

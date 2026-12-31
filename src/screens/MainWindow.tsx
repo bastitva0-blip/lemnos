@@ -2,12 +2,14 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavItem } from '../components/ui';
 import { supportedAgents } from '../lib/agents';
-import { onOpenSession } from '../lib/ipc';
+import { firstRunNeeded, onOpenSession } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
 import { useSnapshot } from '../lib/useSnapshot';
 import { SessionDetail } from './SessionDetail';
 import { Sessions } from './Sessions';
 import { Settings } from './Settings';
+import { FirstRun } from './FirstRun';
+import { HookBanner } from './HookBanner';
 import { TitleBar } from './TitleBar';
 
 export default function MainWindow({ initialSession = null }: { initialSession?: string | null }) {
@@ -15,6 +17,12 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
   const { snap, now } = useSnapshot();
   const [open, setOpen] = useState<string | null>(initialSession);
   const [screen, setScreen] = useState<'sessions' | 'settings'>('sessions');
+  const [welcome, setWelcome] = useState(false);
+  const [fix, setFix] = useState<'install' | 'remove' | undefined>(undefined);
+
+  useEffect(() => {
+    if (isTauri()) firstRunNeeded().then(setWelcome, () => setWelcome(false));
+  }, []);
   const scroller = useRef<HTMLElement>(null);
   const listScroll = useRef(0);
 
@@ -29,7 +37,13 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
   const back = useCallback(() => {
     setOpen(null);
     setScreen('sessions');
+    setWelcome(false);
   }, []);
+  const settings = (start?: 'install' | 'remove') => {
+    setFix(start);
+    setWelcome(false);
+    setScreen('settings');
+  };
 
   // A detail starts at the top; the list returns to its previous position.
   useLayoutEffect(() => {
@@ -56,7 +70,7 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           <NavItem selected={screen === 'sessions'} count={snap?.totals.sessions} onClick={back}>
             Sessions
           </NavItem>
-          <NavItem selected={screen === 'settings'} onClick={() => setScreen('settings')}>
+          <NavItem selected={screen === 'settings'} onClick={() => settings()}>
             Settings
           </NavItem>
           <p className="mt-auto px-2 pb-1 text-small text-fg2">
@@ -67,12 +81,17 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           ref={scroller}
           className={`min-w-0 flex-1 overflow-y-auto p-6 ${platform === 'macos' ? 'pt-[52px]' : ''}`}
         >
-          {screen === 'settings' ? (
-            <Settings snap={snap} />
+          {welcome ? (
+            <FirstRun snap={snap} onDone={back} />
+          ) : screen === 'settings' ? (
+            <Settings key={fix ?? 'plain'} snap={snap} start={fix} onShowWelcome={() => setWelcome(true)} />
           ) : open ? (
             <SessionDetail key={open} id={open} snap={snap} now={now} onBack={back} />
           ) : (
-            <Sessions snap={snap} now={now} onOpen={show} />
+            <>
+              <HookBanner onFix={settings} />
+              <Sessions snap={snap} now={now} onOpen={show} />
+            </>
           )}
         </main>
       </div>
