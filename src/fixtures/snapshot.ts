@@ -99,12 +99,13 @@ export function fixtureDetail(id: string, now = Date.now()): SessionDetail | nul
 
 /** The History list: every current sample session, then older ones. */
 export function fixturePastSessions(now = Date.now()): PastSession[] {
-  const current = fixtureSnapshot(now).sessions.map((s) => ({
+  const current = fixtureSnapshot(now).sessions.map((s, i) => ({
     id: s.id,
     title: s.title,
     projectName: s.projectName,
     modelFamily: s.modelFamily,
-    startedAt: s.startedAt,
+    // Most samples have no start time; give each a plausible length.
+    startedAt: s.startedAt ?? new Date(Date.parse(s.lastActivityAt!) - (25 + 35 * (i % 4)) * 60_000).toISOString(),
     lastActivityAt: s.lastActivityAt,
     costUsd: s.costUsd,
     status: s.status,
