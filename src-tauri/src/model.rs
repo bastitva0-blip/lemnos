@@ -1,7 +1,7 @@
 //! Data sent to the UI. Serialised as camelCase JSON and mirrored by hand in `src/lib/types.ts`.
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -90,7 +90,7 @@ pub struct Session {
     pub possibly_waiting: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingApproval {
     pub id: u64,

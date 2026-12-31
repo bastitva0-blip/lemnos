@@ -4,10 +4,10 @@
 //! Within a part, high-risk rules are checked first, then medium, then low.
 
 use crate::humanize::{file_name, is_env_assignment, relative, tokens};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Low,
@@ -15,7 +15,7 @@ pub enum Level {
     High,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Risk {
     pub level: Level,
     /// One short sentence for the UI.

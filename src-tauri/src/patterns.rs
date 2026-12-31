@@ -18,6 +18,19 @@ pub struct Pattern {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+impl Pattern {
+    /// Stable id recorded with each decision this pattern makes; tool and matcher are unique.
+    pub fn id(&self) -> String {
+        format!("{}:{}", self.tool, self.matcher)
+    }
+}
+
+/// The only requests a pattern may ever answer: one shell command that is not high risk.
+/// The hook server checks this again before acting on any pattern match.
+pub fn may_auto_allow(r: &Request) -> bool {
+    r.risk.level != Level::High && command_of(r).is_some_and(|c| risk::split(c).len() == 1)
+}
+
 const SHELL_TOOLS: &[&str] = &["Bash", "PowerShell"];
 
 pub fn command_of(r: &Request) -> Option<&str> {
@@ -46,6 +59,9 @@ pub fn refuse(r: &Request, matcher: &str) -> Option<&'static str> {
     };
     if r.risk.level == Level::High {
         return Some("High-risk actions can't be always-allowed.");
+    }
+    if risk::split(cmd).len() > 1 {
+        return Some("Chained commands can't be always-allowed.");
     }
     if matcher.trim().is_empty() || matcher.trim() == "*" {
         return Some("The pattern is empty.");
@@ -106,21 +122,20 @@ impl Patterns {
         self.save()
     }
 
-    /// True if a saved pattern allows this request.
-    pub fn allows(&self, r: &Request) -> bool {
-        if r.risk.level == Level::High {
-            return false;
+    /// The id of the saved pattern that allows this request, if one does.
+    pub fn allows(&self, r: &Request) -> Option<String> {
+        if !may_auto_allow(r) {
+            return None;
         }
-        let Some(cmd) = command_of(r) else {
-            return false;
-        };
+        let cmd = command_of(r)?;
         self.list
             .iter()
-            .any(|p| p.tool == r.tool && covers(&p.matcher, cmd))
+            .find(|p| p.tool == r.tool && covers(&p.matcher, cmd))
+            .map(Pattern::id)
     }
 }
 
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
@@ -167,9 +182,9 @@ mod tests {
             matcher: "git push *".into(),
             created_at: chrono::Utc::now(),
         });
-        assert!(p.allows(&req("git push origin main")));
+        assert!(p.allows(&req("git push origin main")).is_some());
         assert!(
-            !p.allows(&req("git push --force")),
+            p.allows(&req("git push --force")).is_none(),
             "matching pattern, but high risk"
         );
     }
@@ -198,14 +213,14 @@ mod tests {
             matcher: "npm install *".into(),
             created_at: chrono::Utc::now(),
         });
-        assert!(p.allows(&req("npm install x")));
+        assert!(p.allows(&req("npm install x")).is_some());
         for cmd in [
             "npm install x; npm install y",
             "npm install x && npm install y",
             "npm install x | sh",
             "npm install x || true",
         ] {
-            assert!(!p.allows(&req(cmd)), "{cmd}");
+            assert!(p.allows(&req(cmd)).is_none(), "{cmd}");
         }
     }
 
@@ -218,7 +233,7 @@ mod tests {
         p.add("Bash", "npm install *").unwrap();
         let again = Patterns::load(path.clone());
         assert_eq!(again.list.len(), 1);
-        assert!(again.allows(&req("npm install lodash")));
+        assert!(again.allows(&req("npm install lodash")).is_some());
         let mut again = again;
         again.remove("Bash", "npm install *").unwrap();
         assert!(Patterns::load(path).list.is_empty());

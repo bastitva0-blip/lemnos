@@ -1,4 +1,5 @@
 pub mod approvals;
+pub mod history;
 pub mod hook_protocol;
 pub mod hook_server;
 pub mod hooks_installer;
@@ -51,12 +52,12 @@ pub fn run() {
                 store::Store::new(pricing::Pricing::bundled()),
             );
             app.manage(engine.clone());
-            let patterns = app
-                .path()
-                .app_config_dir()
-                .ok()
-                .map(|d| d.join("patterns.json"));
-            let approvals = ipc::Approvals::start(engine.clone(), patterns);
+            let config = app.path().app_config_dir().ok();
+            let approvals = ipc::Approvals::start(
+                engine.clone(),
+                config.as_ref().map(|d| d.join("patterns.json")),
+                config.as_ref().map(|d| d.join("history.json")),
+            );
             app.manage(approvals.clone());
             ipc::start(app.handle().clone(), engine, approvals);
             Ok(())
@@ -70,6 +71,7 @@ pub fn run() {
             ipc::list_patterns,
             ipc::remove_pattern,
             ipc::approval_history,
+            ipc::clear_history,
             ipc::hooks_status,
             ipc::get_autostart,
             ipc::set_autostart,
@@ -82,12 +84,15 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(|_, event| {
-            if let tauri::RunEvent::Exit = event
-                && let Some(f) = hook_protocol::runtime_file()
-            {
-                // A stale file is harmless (the hook falls through), but leave nothing behind.
-                let _ = std::fs::remove_file(f);
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(a) = app.try_state::<std::sync::Arc<ipc::Approvals>>() {
+                    a.close();
+                }
+                if let Some(f) = hook_protocol::runtime_file() {
+                    // A stale file is harmless (the hook falls through), but leave nothing behind.
+                    let _ = std::fs::remove_file(f);
+                }
             }
         });
 }

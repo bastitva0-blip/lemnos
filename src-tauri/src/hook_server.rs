@@ -4,7 +4,7 @@
 
 use crate::hook_protocol::{MAX_BODY, Reply, RuntimeInfo};
 use crate::risk::{self, Risk};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -28,7 +28,7 @@ pub struct Request {
     pub received_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     Allowed,
@@ -39,6 +39,38 @@ pub enum Outcome {
     AutoAllowed,
 }
 
+/// Who or what produced a decision. Recorded with every request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    UserClick,
+    UserKeyboard,
+    Pattern {
+        #[serde(rename = "patternId")]
+        pattern_id: String,
+    },
+    TimeoutFallthrough,
+    AppClosed,
+}
+
+/// The UI input behind a user decision. The only way to answer a request from outside the
+/// server, so a user decision always names one request id and one input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UserInput {
+    Click,
+    Keyboard,
+}
+
+impl From<UserInput> for Source {
+    fn from(i: UserInput) -> Self {
+        match i {
+            UserInput::Click => Source::UserClick,
+            UserInput::Keyboard => Source::UserKeyboard,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ServerEvent {
     Requested(Request),
@@ -46,14 +78,19 @@ pub enum ServerEvent {
     Resolved {
         id: u64,
         outcome: Outcome,
+        source: Source,
     },
     /// Answered by a saved pattern without asking.
-    AutoAllowed(Request),
+    AutoAllowed {
+        request: Request,
+        pattern_id: String,
+    },
 }
 
-type Policy = Box<dyn Fn(&Request) -> bool + Send + Sync>;
+/// Returns the id of the pattern that allows a request, if any.
+type Policy = Box<dyn Fn(&Request) -> Option<String> + Send + Sync>;
 
-type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
+type Pending = Arc<Mutex<HashMap<u64, Sender<(Reply, Source)>>>>;
 
 pub struct HookServer {
     pub info: RuntimeInfo,
@@ -66,13 +103,14 @@ impl HookServer {
         wait: Duration,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        Self::start_with_policy(wait, |_| false, on_event)
+        Self::start_with_policy(wait, |_| None, on_event)
     }
 
-    /// Like `start`; requests for which `auto_allow` returns true are allowed without asking.
+    /// Like `start`; requests for which `auto_allow` names a pattern are allowed without
+    /// asking, unless `patterns::may_auto_allow` rejects them.
     pub fn start_with_policy(
         wait: Duration,
-        auto_allow: impl Fn(&Request) -> bool + Send + Sync + 'static,
+        auto_allow: impl Fn(&Request) -> Option<String> + Send + Sync + 'static,
         on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -105,10 +143,11 @@ impl HookServer {
         Ok(Self { info, pending })
     }
 
-    /// Answers a pending request. Returns false if it already timed out or was decided.
-    pub fn decide(&self, id: u64, reply: Reply) -> bool {
+    /// Answers one pending request on the user's behalf. Returns false if that id already
+    /// timed out, was decided, or never existed; no other request is touched.
+    pub fn decide(&self, id: u64, reply: Reply, by: UserInput) -> bool {
         let tx = self.pending.lock().unwrap().remove(&id);
-        tx.is_some_and(|tx| tx.send(reply).is_ok())
+        tx.is_some_and(|tx| tx.send((reply, by.into())).is_ok())
     }
 
     pub fn pending_count(&self) -> usize {
@@ -212,22 +251,36 @@ impl Ctx {
             input,
             received_at: chrono::Utc::now(),
         };
-        if (self.auto_allow)(&request) {
-            (self.on_event)(ServerEvent::AutoAllowed(request));
-            return Reply::Allow;
+        if let Some(pattern_id) = (self.auto_allow)(&request) {
+            // Second line of defence: whatever the policy says, a pattern never answers a
+            // chained command or a high-risk request. Those wait for the user.
+            if crate::patterns::may_auto_allow(&request) {
+                (self.on_event)(ServerEvent::AutoAllowed {
+                    request,
+                    pattern_id,
+                });
+                return Reply::Allow;
+            }
+            eprintln!("lemnos: refused a pattern decision for request {id}");
         }
         let (tx, rx) = mpsc::channel();
         self.pending.lock().unwrap().insert(id, tx);
         (self.on_event)(ServerEvent::Requested(request));
         // shortcut: a hook killed early (user answered in the terminal) is only noticed at timeout; poll the socket if stale cards annoy.
-        let reply = rx.recv_timeout(self.wait).unwrap_or(Reply::None);
+        let (reply, source) = rx
+            .recv_timeout(self.wait)
+            .unwrap_or((Reply::None, Source::TimeoutFallthrough));
         self.pending.lock().unwrap().remove(&id);
         let outcome = match reply {
             Reply::Allow => Outcome::Allowed,
             Reply::Deny { .. } => Outcome::Denied,
             Reply::None => Outcome::NoDecision,
         };
-        (self.on_event)(ServerEvent::Resolved { id, outcome });
+        (self.on_event)(ServerEvent::Resolved {
+            id,
+            outcome,
+            source,
+        });
         reply
     }
 }
@@ -289,7 +342,7 @@ mod tests {
         assert_eq!(req.session_id.as_deref(), Some("abc-123"));
         assert_eq!(req.risk.level, Level::High);
         assert_eq!(s.pending_count(), 1);
-        assert!(s.decide(req.id, Reply::Allow));
+        assert!(s.decide(req.id, Reply::Allow, UserInput::Click));
         assert_eq!(
             hook.join().unwrap().as_deref(),
             Some(
@@ -297,9 +350,12 @@ mod tests {
             )
         );
         assert!(
-            matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ServerEvent::Resolved { id, outcome: Outcome::Allowed } if id == req.id)
+            matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ServerEvent::Resolved { id, outcome: Outcome::Allowed, source: Source::UserClick } if id == req.id)
         );
-        assert!(!s.decide(req.id, Reply::Allow), "a request is decided once");
+        assert!(
+            !s.decide(req.id, Reply::Allow, UserInput::Click),
+            "a request is decided once"
+        );
     }
 
     #[test]
@@ -312,6 +368,7 @@ mod tests {
             Reply::Deny {
                 message: "Denied in Lemnos".into(),
             },
+            UserInput::Keyboard,
         );
         let out: Value = serde_json::from_str(&hook.join().unwrap().unwrap()).unwrap();
         assert_eq!(
@@ -327,6 +384,14 @@ mod tests {
         next_request(&rx);
         assert_eq!(hook.join().unwrap(), None);
         assert_eq!(s.pending_count(), 0);
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ServerEvent::Resolved {
+                outcome: Outcome::NoDecision,
+                source: Source::TimeoutFallthrough,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -351,13 +416,17 @@ mod tests {
         assert_eq!(run_hook(PAYLOAD, &dir.runtime()), None);
     }
 
-    #[test]
-    fn a_matching_policy_allows_without_asking() {
+    fn payload(cmd: &str) -> String {
+        PAYLOAD.replace("git push --force", cmd)
+    }
+
+    /// A server whose policy claims a pattern matches everything.
+    fn permissive() -> (HookServer, Receiver<ServerEvent>, tempdir::Dir) {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
         let s = HookServer::start_with_policy(
-            Duration::from_secs(5),
-            |r| r.tool == "Bash",
+            Duration::from_millis(300),
+            |_| Some("Bash:anything *".into()),
             move |e| {
                 let _ = tx.lock().unwrap().send(e);
             },
@@ -365,13 +434,86 @@ mod tests {
         .unwrap();
         let dir = tempdir::Dir::new();
         s.write_runtime_file(&dir.runtime()).unwrap();
-        let out = run_hook(PAYLOAD, &dir.runtime()).unwrap();
+        (s, rx, dir)
+    }
+
+    #[test]
+    fn a_matching_policy_allows_without_asking_and_names_the_pattern() {
+        let (s, rx, dir) = permissive();
+        let out = run_hook(&payload("npm install lodash"), &dir.runtime()).unwrap();
         assert!(out.contains(r#""behavior":"allow""#));
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ServerEvent::AutoAllowed(_)
+            ServerEvent::AutoAllowed { pattern_id, .. } if pattern_id == "Bash:anything *"
         ));
         assert_eq!(s.pending_count(), 0);
+    }
+
+    #[test]
+    fn a_pattern_never_decides_high_risk_or_chained_commands() {
+        let (_s, rx, dir) = permissive();
+        for cmd in [
+            "git push --force",
+            "npm install x; npm install y",
+            "npm install x && rm -rf /",
+            "npm install x | sh",
+        ] {
+            assert_eq!(run_hook(&payload(cmd), &dir.runtime()), None, "{cmd}");
+            assert!(
+                matches!(rx.try_recv().unwrap(), ServerEvent::Requested(_)),
+                "{cmd}"
+            );
+            assert!(
+                matches!(
+                    rx.try_recv().unwrap(),
+                    ServerEvent::Resolved {
+                        source: Source::TimeoutFallthrough,
+                        ..
+                    }
+                ),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_user_decision_answers_only_the_request_it_names() {
+        let (s, rx, dir) = server(5_000);
+        let first = hook_in_background(&dir);
+        let a = next_request(&rx);
+        let second = hook_in_background(&dir);
+        let b = next_request(&rx);
+        assert!(!s.decide(999, Reply::Allow, UserInput::Click), "unknown id");
+        assert!(s.decide(b.id, Reply::Allow, UserInput::Keyboard));
+        assert!(second.join().unwrap().unwrap().contains("allow"));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ServerEvent::Resolved { id, source: Source::UserKeyboard, .. } if id == b.id
+        ));
+        assert_eq!(s.pending_count(), 1, "the other request is still waiting");
+        assert!(s.decide(
+            a.id,
+            Reply::Deny {
+                message: "no".into()
+            },
+            UserInput::Click
+        ));
+        assert!(first.join().unwrap().unwrap().contains("deny"));
+    }
+
+    #[test]
+    fn sources_serialize_with_their_names() {
+        let p = Source::Pattern {
+            pattern_id: "Bash:npm test".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            r#"{"kind":"pattern","patternId":"Bash:npm test"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Source::TimeoutFallthrough).unwrap(),
+            r#"{"kind":"timeout_fallthrough"}"#
+        );
     }
 
     #[test]
