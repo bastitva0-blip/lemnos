@@ -1,5 +1,6 @@
 pub mod hook_protocol;
 pub mod hook_server;
+pub mod hooks_installer;
 pub mod humanize;
 pub mod model;
 pub mod parser;

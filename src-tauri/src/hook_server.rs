@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(
             hook.join().unwrap().as_deref(),
             Some(
-                r#"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
             )
         );
         assert!(
