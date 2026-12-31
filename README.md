@@ -21,7 +21,13 @@ Lemnos is one place for all your coding agents. It lives in the macOS menu bar o
 
 ## Privacy
 
-Lemnos runs entirely on your machine. It only reads your agents' local session files. It sends no telemetry and has no account. The only network call is the optional phone notification you configure yourself.
+Lemnos runs entirely on your machine. It only reads your agents' local session files. It sends no telemetry and has no account.
+
+The only network call is the optional phone alert through [ntfy](https://ntfy.sh). It is off until you turn it on in Settings, and goes only to the server you choose (ntfy.sh by default), using the system's own `curl`. Anyone who knows your topic can read those alerts, so Lemnos starts with a long random one. Alerts carry the action and a shortened command, never file contents, with likely secrets hidden. The app window itself makes no network requests: its content security policy allows no outside hosts.
+
+## Alerts
+
+Lemnos shows a desktop notification for each new permission request, an error, a finished turn and a budget threshold, unless alerts are paused or it is within your quiet hours. Clicking a notification opens that session, with its waiting approval. On Windows this works while the notification is on screen and only in the installed app (not a development build); a notification clicked later in the Action Center may only bring Lemnos forward. Notifications have no Approve or Deny buttons; you decide in Lemnos.
 
 ## Platforms
 

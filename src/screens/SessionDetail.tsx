@@ -196,13 +196,16 @@ export function SessionDetail({
   snap,
   now,
   onBack,
+  past = false,
 }: {
   id: string;
   snap: Snapshot | null;
   now: number;
   onBack: () => void;
+  /** Opened from History: may read an older transcript, and goes back there. */
+  past?: boolean;
 }) {
-  const detail = useSessionDetail(id, snap, now);
+  const detail = useSessionDetail(id, snap, now, past);
   // Turns the user opened or closed; the rest follow the default (only the latest open).
   const [toggled, setToggled] = useState<Record<number, boolean>>({});
 
@@ -214,7 +217,7 @@ export function SessionDetail({
 
   const back = (
     <Button variant="tertiary" onClick={onBack} className="-ml-4">
-      Back to sessions
+      {past ? 'Back to history' : 'Back to sessions'}
     </Button>
   );
   if (detail === undefined) return back;
@@ -222,7 +225,11 @@ export function SessionDetail({
     return (
       <div>
         {back}
-        <p className="mt-6 text-small text-fg2">This session is no longer in the logs.</p>
+        <p className="mt-6 text-small text-fg2">
+          {past
+            ? "Transcript no longer available. Claude Code has deleted this session's log; History keeps its summary."
+            : 'This session is no longer in the logs.'}
+        </p>
       </div>
     );
   }

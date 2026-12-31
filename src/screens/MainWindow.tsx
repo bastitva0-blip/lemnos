@@ -4,8 +4,9 @@ import { NavItem } from '../components/ui';
 import { supportedAgents } from '../lib/agents';
 import { firstRunNeeded, onNavigate, onOpenSession } from '../lib/ipc';
 import { Costs } from './Costs';
+import { History } from './History';
 import { detectPlatform } from '../lib/platform';
-import { useSnapshot } from '../lib/useSnapshot';
+import { usePastSessions, useSnapshot } from '../lib/useSnapshot';
 import { SessionDetail } from './SessionDetail';
 import { Sessions } from './Sessions';
 import { Settings } from './Settings';
@@ -22,10 +23,13 @@ export default function MainWindow({
 }) {
   const platform = detectPlatform();
   const { snap, now } = useSnapshot();
-  const [open, setOpen] = useState<string | null>(initialSession);
-  const [screen, setScreen] = useState<'sessions' | 'costs' | 'settings'>(
-    initialScreen === 'costs' || initialScreen === 'settings' ? initialScreen : 'sessions',
+  const [screen, setScreen] = useState<'sessions' | 'history' | 'costs' | 'settings'>(
+    initialScreen === 'costs' || initialScreen === 'settings' || initialScreen === 'history'
+      ? initialScreen
+      : 'sessions',
   );
+  const [open, setOpen] = useState<string | null>(initialScreen === 'history' ? null : initialSession);
+  const [pastOpen, setPastOpen] = useState<string | null>(initialScreen === 'history' ? initialSession : null);
   const [welcome, setWelcome] = useState(false);
   const [fix, setFix] = useState<'install' | 'remove' | undefined>(undefined);
 
@@ -88,6 +92,16 @@ export default function MainWindow({
             Sessions
           </NavItem>
           <NavItem
+            selected={screen === 'history'}
+            onClick={() => {
+              setWelcome(false);
+              setPastOpen(null);
+              setScreen('history');
+            }}
+          >
+            History
+          </NavItem>
+          <NavItem
             selected={screen === 'costs'}
             onClick={() => {
               setWelcome(false);
@@ -109,6 +123,12 @@ export default function MainWindow({
         >
           {welcome ? (
             <FirstRun snap={snap} onDone={back} />
+          ) : screen === 'history' ? (
+            pastOpen ? (
+              <SessionDetail key={pastOpen} id={pastOpen} snap={snap} now={now} past onBack={() => setPastOpen(null)} />
+            ) : (
+              <PastList now={now} onOpen={setPastOpen} />
+            )
           ) : screen === 'costs' ? (
             <Costs snap={snap} />
           ) : screen === 'settings' ? (
@@ -125,4 +145,9 @@ export default function MainWindow({
       </div>
     </div>
   );
+}
+
+/** Mounted only while History shows, so the index is read fresh each visit. */
+function PastList({ now, onOpen }: { now: number; onOpen: (id: string) => void }) {
+  return <History list={usePastSessions(now)} now={now} onOpen={onOpen} />;
 }

@@ -210,4 +210,26 @@ export interface Prefs {
   sessionCapUsd: number | null;
   warnPct: number;
   autoDenyAtCap: boolean;
+  ntfy: Ntfy;
+}
+
+/** Phone alerts through an ntfy server; the only network use in Lemnos. */
+export interface Ntfy {
+  enabled: boolean;
+  /** https only. */
+  server: string;
+  topic: string;
+}
+
+/** One entry of Lemnos's own session index, kept after the agent deletes the transcript. */
+export interface PastSession {
+  id: string;
+  title: string | null;
+  projectName: string | null;
+  modelFamily: string | null;
+  startedAt: string | null;
+  lastActivityAt: string | null;
+  costUsd: number | null;
+  status: Status;
+  transcript: string | null;
 }

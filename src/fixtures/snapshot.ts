@@ -1,6 +1,6 @@
 // Adapts the fixture dataset to the IPC shapes, for screens rendered with ?fixtures=1.
-import type { Session, SessionDetail, Snapshot } from '../lib/types';
-import { claudeCodeCapabilities, costBreakdown, costs, fakeAgent, sessionDetail, sessions } from './sessions';
+import type { PastSession, Session, SessionDetail, Snapshot } from '../lib/types';
+import { claudeCodeCapabilities, costBreakdown, costs, fakeAgent, pastOnly, sessionDetail, sessions } from './sessions';
 
 const iso = (secAgo: number, now: number) => new Date(now - secAgo * 1000).toISOString();
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
@@ -95,4 +95,59 @@ export function fixtureDetail(id: string, now = Date.now()): SessionDetail | nul
       : [],
     subagents: own ? sessionDetail.subagents : [],
   };
+}
+
+/** The History list: every current sample session, then older ones. */
+export function fixturePastSessions(now = Date.now()): PastSession[] {
+  const current = fixtureSnapshot(now).sessions.map((s) => ({
+    id: s.id,
+    title: s.title,
+    projectName: s.projectName,
+    modelFamily: s.modelFamily,
+    startedAt: s.startedAt,
+    lastActivityAt: s.lastActivityAt,
+    costUsd: s.costUsd,
+    status: s.status,
+    transcript: `~/.claude/projects/${s.projectName}/${s.id}.jsonl`,
+  }));
+  const older = pastOnly.map((p) => ({
+    id: p.id,
+    title: p.title,
+    projectName: p.project,
+    modelFamily: p.model,
+    startedAt: iso(p.daysAgo * 86_400 + p.hours * 3600, now),
+    lastActivityAt: iso(p.daysAgo * 86_400, now),
+    costUsd: p.usd,
+    status: p.status,
+    transcript: p.transcript ? `~/.claude/projects/${p.project}/${p.id}.jsonl` : null,
+  }));
+  return [...current, ...older].sort((a, b) => Date.parse(b.lastActivityAt!) - Date.parse(a.lastActivityAt!));
+}
+
+/** A past session's detail: current samples have one; older ones only if their transcript is still there. */
+export function fixturePastDetail(id: string, now = Date.now()): SessionDetail | null {
+  const current = fixtureDetail(id, now);
+  if (current) return current;
+  const p = fixturePastSessions(now).find((x) => x.id === id);
+  if (!p?.transcript) return null;
+  const session: Session = {
+    ...fixtureSnapshot(now).sessions[0],
+    id: p.id,
+    title: p.title,
+    projectName: p.projectName,
+    modelFamily: p.modelFamily,
+    model: null,
+    status: p.status,
+    startedAt: p.startedAt,
+    lastActivityAt: p.lastActivityAt,
+    lastAction: null,
+    costUsd: p.costUsd,
+    reportedCostUsd: null,
+    contextPct: null,
+    activity: [],
+    pendingApproval: null,
+    possiblyWaiting: false,
+    error: null,
+  };
+  return { session, turns: [], subagents: [] };
 }

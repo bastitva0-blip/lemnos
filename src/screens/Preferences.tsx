@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import type { Billing, Prefs, Theme } from '../lib/types';
+import { randomTopic } from '../lib/prefs';
+import type { Billing, Ntfy, Prefs, Theme } from '../lib/types';
+import { Button } from '../components/ui';
 
 type Save = (p: Prefs) => void;
 
@@ -67,7 +69,7 @@ export function Appearance({ prefs, save }: { prefs: Prefs; save: Save }) {
   );
 }
 
-export function Alerts({ prefs, save }: { prefs: Prefs; save: Save }) {
+export function Alerts({ prefs, save, test }: { prefs: Prefs; save: Save; test?: () => Promise<void> }) {
   const q = prefs.quietHours;
   return (
     <div className="space-y-3 text-body">
@@ -113,7 +115,92 @@ export function Alerts({ prefs, save }: { prefs: Prefs; save: Save }) {
       <p className="max-w-prose text-small text-fg2">
         One alert per new permission request, error, finished turn and budget threshold. Alerts show the action and a
         shortened command, never file contents; values that look like secrets are hidden. Alerts missed while paused are
-        not shown later.
+        not shown later. Clicking an alert opens its session.
+      </p>
+      <Button disabled={!test} onClick={() => void test?.()}>
+        Send test notification
+      </Button>
+    </div>
+  );
+}
+
+const field = 'rounded-sm border border-line bg-bg px-2 py-1 font-mono text-mono';
+
+/** Phone alerts through ntfy. Text fields save when they lose focus. */
+export function PhoneAlerts({
+  prefs,
+  save,
+  test,
+}: {
+  prefs: Prefs;
+  save: Save;
+  /** Sends a test alert; missing outside the app. */
+  test?: (n: Ntfy) => Promise<void>;
+}) {
+  const n = prefs.ntfy;
+  const [server, setServer] = useState<string | null>(null);
+  const [topic, setTopic] = useState<string | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const set = (patch: Partial<Ntfy>) => save({ ...prefs, ntfy: { ...n, ...patch } });
+  const draft = { ...n, server: server ?? n.server, topic: topic ?? n.topic };
+  return (
+    <div className="space-y-3 text-body">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={n.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
+        Send alerts to my phone with ntfy
+      </label>
+      <div className="grid max-w-xl grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2">
+        <label htmlFor="ntfy-server">Server</label>
+        <input
+          id="ntfy-server"
+          value={draft.server}
+          onChange={(e) => setServer(e.target.value)}
+          onBlur={() => {
+            if (server !== null && server !== n.server) set({ server });
+            setServer(null);
+          }}
+          className={field}
+        />
+        <span />
+        <label htmlFor="ntfy-topic">Topic</label>
+        <input
+          id="ntfy-topic"
+          value={draft.topic}
+          onChange={(e) => setTopic(e.target.value)}
+          onBlur={() => {
+            if (topic !== null && topic !== n.topic) set({ topic });
+            setTopic(null);
+          }}
+          className={field}
+        />
+        <Button variant="tertiary" onClick={() => set({ topic: randomTopic() })}>
+          New topic
+        </Button>
+      </div>
+      <div className="flex items-center gap-3">
+        <Button
+          disabled={!test}
+          onClick={() => {
+            setResult('Sending…');
+            test?.(draft).then(
+              () => setResult('Sent. Check your phone.'),
+              (e) => setResult(`Couldn't send: ${String(e)}`),
+            );
+          }}
+        >
+          Send test
+        </Button>
+        <span role="status" className="text-small text-fg2">
+          {result ?? (test ? null : 'Sending works in the app.')}
+        </span>
+      </div>
+      <p className="max-w-prose text-small text-fg2">
+        Alerts are sent to the ntfy server you choose; anyone who knows the topic can read them. Use a long random
+        topic.
+      </p>
+      <p className="max-w-prose text-small text-fg2">
+        Subscribe to the topic in the ntfy app. The phone gets the same alerts as the desktop, follows Pause alerts and
+        quiet hours, and can't approve or deny anything.
       </p>
     </div>
   );

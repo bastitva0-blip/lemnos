@@ -6,6 +6,10 @@ import { getPrefs, onPrefsUpdate, setPrefs } from './ipc';
 import type { Prefs, Theme } from './types';
 
 /** System follows the OS; Light and Dark pin the tokens through data-theme. */
+/** "lemnos-" and 24 random hex characters, like the default the app makes. */
+export const randomTopic = () =>
+  'lemnos-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+
 export function applyTheme(theme: Theme) {
   if (theme === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;

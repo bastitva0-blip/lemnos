@@ -1,6 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { HistoryEntry, HookPlan, HookStatus, Pattern, Prefs, SessionDetail, Snapshot, UserInput } from './types';
+import type {
+  HistoryEntry,
+  HookPlan,
+  HookStatus,
+  Ntfy,
+  PastSession,
+  Pattern,
+  Prefs,
+  SessionDetail,
+  Snapshot,
+  UserInput,
+} from './types';
 
 export const getSnapshot = () => invoke<Snapshot>('get_snapshot');
 export const getSessionDetail = (id: string) => invoke<SessionDetail | null>('get_session_detail', { id });
@@ -14,6 +25,13 @@ export const listPatterns = () => invoke<Pattern[]>('list_patterns');
 export const removePattern = (tool: string, matcher: string) => invoke<void>('remove_pattern', { tool, matcher });
 export const approvalHistory = () => invoke<HistoryEntry[]>('approval_history');
 export const clearHistory = () => invoke<void>('clear_history');
+export const pastSessions = () => invoke<PastSession[]>('past_sessions');
+/** Null when the agent has deleted the transcript. */
+export const pastSessionDetail = (id: string) => invoke<SessionDetail | null>('past_session_detail', { id });
+/** Rejects with curl's message when the alert could not be sent. */
+export const ntfyTest = (ntfy: Ntfy) => invoke<void>('ntfy_test', { ntfy });
+/** A desktop notification about the newest session; clicking it opens that session. */
+export const testNotification = () => invoke<void>('test_notification');
 export const getAutostart = () => invoke<boolean>('get_autostart');
 export const setAutostart = (enabled: boolean) => invoke<void>('set_autostart', { enabled });
 export const firstRunNeeded = () => invoke<boolean>('first_run_needed');

@@ -5,6 +5,8 @@ import { RiskBadge } from '../components/ui';
 import {
   approvalHistory,
   clearHistory,
+  ntfyTest,
+  testNotification,
   getAutostart,
   hooksApply,
   hooksPreview,
@@ -17,7 +19,7 @@ import { clock } from '../lib/format';
 import type { HistoryEntry, HookPlan, HookStatus, Outcome, Pattern, Snapshot } from '../lib/types';
 import { sourceLabel } from '../lib/source';
 import { usePrefs } from '../lib/prefs';
-import { Alerts, Appearance, Budget, WaitTime } from './Preferences';
+import { Alerts, Appearance, Budget, PhoneAlerts, WaitTime } from './Preferences';
 
 /** The exact change, line by line, before anything is written. */
 function Diff({ plan }: { plan: HookPlan }) {
@@ -268,7 +270,11 @@ export function Settings({
           </section>
           <section className="space-y-3">
             <SectionLabel>Alerts</SectionLabel>
-            <Alerts prefs={prefs} save={save} />
+            <Alerts prefs={prefs} save={save} test={isTauri() ? testNotification : undefined} />
+          </section>
+          <section className="space-y-3">
+            <SectionLabel>Phone alerts</SectionLabel>
+            <PhoneAlerts prefs={prefs} save={save} test={isTauri() ? ntfyTest : undefined} />
           </section>
           <section className="space-y-3">
             <SectionLabel>Appearance</SectionLabel>
