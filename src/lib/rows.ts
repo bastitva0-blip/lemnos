@@ -16,6 +16,11 @@ function statusLine(s: Session, now: number): string | null {
       : `Finished ${ago(secondsSince(s.lastActivityAt, now))} · ${turns}`;
   }
   if (s.status === 'error') return s.error ?? s.lastAction;
+  if (s.possiblyWaiting && s.status !== 'waiting') {
+    return s.lastAction
+      ? `Possibly waiting for approval in the terminal · ${s.lastAction}`
+      : 'Possibly waiting for approval in the terminal';
+  }
   return s.lastAction;
 }
 
@@ -45,6 +50,7 @@ export function toRows(sessions: Session[], now: number): SessionRowData[] {
       activity: s.activity,
       canApprove: s.capabilities.approve,
       approvalId: s.pendingApproval?.id ?? null,
+      moreWaiting: s.pendingApproval?.more ?? 0,
       risk: s.pendingApproval?.risk ?? null,
     };
   });

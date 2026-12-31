@@ -23,6 +23,8 @@ export interface SessionRowData {
   canApprove: boolean;
   /** The pending permission request, when waiting. */
   approvalId: number | null;
+  /** Requests queued behind this one in the same session. */
+  moreWaiting: number;
   risk: { level: RiskLevel; reason: string } | null;
 }
 
@@ -74,6 +76,7 @@ export function SessionRow({
               <RiskBadge level={s.risk.level} />
             </span>
           )}
+          {waiting && s.moreWaiting > 0 && <span className="mr-2">+{s.moreWaiting} more</span>}
           {s.status === 'error' && <span className="underline">Error</span>}
           {s.status === 'error' && s.lastAction ? ' · ' : null}
           {s.lastAction}

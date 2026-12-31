@@ -37,8 +37,12 @@ function toSession(s: (typeof sessions)[number], now: number): Session {
           command: s.approval.command,
           risk: { level: s.approval.risk, reason: s.approval.reason },
           receivedAt: iso(s.lastActivitySecAgo, now),
+          why: s.approval.why,
+          filePath: null,
+          more: 0,
         }
       : null,
+    possiblyWaiting: false,
   };
 }
 

@@ -161,7 +161,20 @@ function ApprovalPanel({ a }: { a: PendingApproval }) {
       <SectionLabel>Waiting for approval</SectionLabel>
       <p className="text-heading font-semibold">{a.label}</p>
       {a.command && <CommandBlock command={a.command} />}
+      {a.filePath && (
+        <p className="text-small">
+          <span className="text-fg2">File </span>
+          <span className="font-mono text-mono-sm">{a.filePath}</span>
+        </p>
+      )}
+      {a.why && (
+        <p className="text-small">
+          <span className="text-fg2">Why </span>
+          {a.why}
+        </p>
+      )}
       <RiskBadge level={a.risk.level} reason={a.risk.reason} />
+      {a.more > 0 && <p className="text-small text-fg2">{a.more} more from this session after this one.</p>}
       <div className="flex items-center gap-2 pt-1">
         <Button variant="primary" onClick={() => decide(true)} hint={high ? undefined : <Kbd action="approve" />}>
           Approve

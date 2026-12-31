@@ -44,6 +44,8 @@ export interface Session {
   lastTurnError: boolean;
   /** A permission request from this session waiting in Lemnos. */
   pendingApproval: PendingApproval | null;
+  /** A guess from the logs (no hook installed): a tool call has had no result for a while. */
+  possiblyWaiting: boolean;
 }
 
 export type RiskLevel = 'low' | 'med' | 'high';
@@ -56,6 +58,12 @@ export interface PendingApproval {
   command: string | null;
   risk: { level: RiskLevel; reason: string };
   receivedAt: string;
+  /** The agent's own reason for the call. */
+  why: string | null;
+  /** File an Edit/Write touches, relative to the project when inside it. */
+  filePath: string | null;
+  /** Other requests from the same session waiting behind this one. */
+  more: number;
 }
 
 export interface Pattern {
