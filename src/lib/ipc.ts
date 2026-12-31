@@ -1,12 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emitTo, listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { HookPlan, HookStatus, SessionDetail, Snapshot } from './types';
+import type { HistoryEntry, HookPlan, HookStatus, Pattern, SessionDetail, Snapshot } from './types';
 
 export const getSnapshot = () => invoke<Snapshot>('get_snapshot');
 export const getSessionDetail = (id: string) => invoke<SessionDetail | null>('get_session_detail', { id });
 export const rescan = () => invoke<void>('rescan');
 /** Resolves false when the request already timed out or was answered in the terminal. */
 export const decideApproval = (id: number, allow: boolean) => invoke<boolean>('decide_approval', { id, allow });
+/** Saves the pattern and approves the request; rejects with the reason if not allowed (e.g. high risk). */
+export const alwaysAllow = (id: number, matcher: string) => invoke<void>('always_allow', { id, matcher });
+export const listPatterns = () => invoke<Pattern[]>('list_patterns');
+export const removePattern = (tool: string, matcher: string) => invoke<void>('remove_pattern', { tool, matcher });
+export const approvalHistory = () => invoke<HistoryEntry[]>('approval_history');
 export const hooksStatus = () => invoke<HookStatus>('hooks_status');
 export const hooksPreview = (install: boolean) => invoke<HookPlan>('hooks_preview', { install });
 /** Writes exactly the previewed text; fails if the file changed since the preview. Returns the backup path. */

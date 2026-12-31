@@ -68,7 +68,7 @@ export default function MainWindow({ initialSession = null }: { initialSession?:
           className={`min-w-0 flex-1 overflow-y-auto p-6 ${platform === 'macos' ? 'pt-[52px]' : ''}`}
         >
           {screen === 'settings' ? (
-            <Settings />
+            <Settings snap={snap} />
           ) : open ? (
             <SessionDetail key={open} id={open} snap={snap} now={now} onBack={back} />
           ) : (

@@ -2,7 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { Button, CommandBlock, Kbd, RiskBadge, SectionLabel, StatusGlyph } from '../components/ui';
-import { decideApproval } from '../lib/ipc';
+import { alwaysAllow, decideApproval } from '../lib/ipc';
 import { detectPlatform } from '../lib/platform';
 import { ago, ctx, tokens, usd, when } from '../lib/format';
 import { agentLabel } from '../lib/agents';
@@ -95,6 +95,55 @@ function TurnRow({ t, expanded, onToggle }: { t: Turn; expanded: boolean; onTogg
   );
 }
 
+const SHELL_TOOLS = ['Bash', 'PowerShell'];
+
+/** Saves an exact rule the user can read, then approves this request. */
+function AlwaysAllow({ a, command }: { a: PendingApproval; command: string }) {
+  const [text, setText] = useState(command);
+  const [anyArgs, setAnyArgs] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const high = a.risk.level === 'high';
+  const matcher = anyArgs ? `${text.trim()} *` : text.trim();
+  const save = () => {
+    if (!isTauri()) return;
+    alwaysAllow(a.id, matcher).catch((e: unknown) => setError(String(e)));
+  };
+  return (
+    <details className="border-t border-line pt-3">
+      <summary className="cursor-default text-small font-medium">Always allow…</summary>
+      <div className="mt-3 space-y-2">
+        <label className="block text-small text-fg2">
+          Command
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={high}
+            className="mt-1 block w-full rounded-md border border-line bg-bg px-2 py-1 font-mono text-mono text-fg"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-small">
+          <input type="checkbox" checked={anyArgs} disabled={high} onChange={(e) => setAnyArgs(e.target.checked)} />
+          Also allow any arguments after it
+        </label>
+        <p className="text-small text-fg2">
+          Future requests matching <code className="font-mono text-mono-sm text-fg">{matcher}</code> will be approved
+          without asking. Chained commands and high-risk requests are always asked.
+        </p>
+        <span title={high ? "High-risk actions can't be always-allowed" : undefined}>
+          <Button disabled={high} onClick={save}>
+            Always allow and approve
+          </Button>
+        </span>
+        {error && (
+          <p role="alert" className="text-small">
+            {error}
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function ApprovalPanel({ a }: { a: PendingApproval }) {
   const decide = (allow: boolean) => isTauri() && void decideApproval(a.id, allow);
   const high = a.risk.level === 'high';
@@ -122,6 +171,7 @@ function ApprovalPanel({ a }: { a: PendingApproval }) {
         </Button>
         <span className="ml-auto text-small text-fg2">If nobody answers, the agent asks in its terminal.</span>
       </div>
+      {a.command && SHELL_TOOLS.includes(a.tool) && <AlwaysAllow a={a} command={a.command} />}
     </section>
   );
 }

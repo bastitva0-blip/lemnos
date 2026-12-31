@@ -1,8 +1,10 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { Button, SectionLabel } from '../components/ui';
-import { hooksApply, hooksPreview, hooksStatus } from '../lib/ipc';
-import type { HookPlan, HookStatus } from '../lib/types';
+import { RiskBadge } from '../components/ui';
+import { approvalHistory, hooksApply, hooksPreview, hooksStatus, listPatterns, removePattern } from '../lib/ipc';
+import { clock } from '../lib/format';
+import type { HistoryEntry, HookPlan, HookStatus, Outcome, Pattern, Snapshot } from '../lib/types';
 
 /** The exact change, line by line, before anything is written. */
 function Diff({ plan }: { plan: HookPlan }) {
@@ -110,13 +112,75 @@ function ApprovalsSetup() {
   );
 }
 
-export function Settings() {
+function Patterns({ snap }: { snap: Snapshot | null }) {
+  const [list, setList] = useState<Pattern[]>([]);
+  const load = () => listPatterns().then(setList, () => setList([]));
+  // Re-read when sessions update: a pattern may have been added from a session.
+  useEffect(() => {
+    if (isTauri()) void load();
+  }, [snap]);
+  if (list.length === 0) return <p className="text-small text-fg2">No always-allowed commands.</p>;
   return (
-    <div className="space-y-6">
+    <ul className="divide-y divide-line">
+      {list.map((p) => (
+        <li key={p.tool + p.matcher} className="flex items-center gap-3 py-2">
+          <span className="text-small text-fg2">{p.tool}</span>
+          <code className="min-w-0 flex-1 truncate font-mono text-mono">{p.matcher}</code>
+          <Button variant="tertiary" onClick={() => removePattern(p.tool, p.matcher).then(load)}>
+            Remove
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const OUTCOME: Record<Outcome, string> = {
+  allowed: 'Approved',
+  denied: 'Denied',
+  noDecision: 'Asked in terminal',
+  autoAllowed: 'Always allowed',
+};
+
+function History({ snap }: { snap: Snapshot | null }) {
+  const [list, setList] = useState<HistoryEntry[]>([]);
+  useEffect(() => {
+    if (isTauri()) approvalHistory().then(setList, () => setList([]));
+  }, [snap]);
+  if (list.length === 0) return <p className="text-small text-fg2">No requests since Lemnos started.</p>;
+  return (
+    <ul className="divide-y divide-line">
+      {list.map((h) => (
+        <li key={h.id} className="flex items-center gap-3 py-2 text-small">
+          <span className="w-16 shrink-0 font-mono text-mono-sm tabular-nums text-fg2">
+            {clock(new Date(h.decidedAt))}
+          </span>
+          <RiskBadge level={h.risk.level} />
+          <span className="min-w-0 flex-1 truncate" title={h.command ?? h.label}>
+            {h.label}
+          </span>
+          <span className="shrink-0 text-fg2">{OUTCOME[h.outcome]}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Settings({ snap = null }: { snap?: Snapshot | null }) {
+  return (
+    <div className="space-y-8">
       <h1 className="text-title font-semibold">Settings</h1>
       <section>
         <SectionLabel>Approvals</SectionLabel>
         <ApprovalsSetup />
+      </section>
+      <section>
+        <SectionLabel>Always allowed</SectionLabel>
+        <Patterns snap={snap} />
+      </section>
+      <section>
+        <SectionLabel>Recent requests</SectionLabel>
+        <History snap={snap} />
       </section>
     </div>
   );

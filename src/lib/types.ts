@@ -58,6 +58,21 @@ export interface PendingApproval {
   receivedAt: string;
 }
 
+export interface Pattern {
+  tool: string;
+  /** Exact command, or a prefix ending in " *" that also covers any arguments after it. */
+  matcher: string;
+  createdAt: string;
+}
+
+export type Outcome = 'allowed' | 'denied' | 'noDecision' | 'autoAllowed';
+
+export interface HistoryEntry extends PendingApproval {
+  sessionId: string | null;
+  outcome: Outcome;
+  decidedAt: string;
+}
+
 export interface DiffLine {
   kind: ' ' | '+' | '-';
   text: string;
