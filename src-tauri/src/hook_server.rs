@@ -1,0 +1,349 @@
+//! Local server the `lemnos-hook` program talks to. Binds 127.0.0.1 on a random port and only
+//! accepts requests carrying this run's random token. Lemnos never runs anything it receives;
+//! it only answers allow, deny or no decision.
+
+use crate::hook_protocol::{MAX_BODY, Reply, RuntimeInfo};
+use crate::risk::{self, Risk};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// A permission request waiting for the user.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Request {
+    pub id: u64,
+    pub session_id: Option<String>,
+    pub cwd: Option<String>,
+    pub tool: String,
+    pub input: Value,
+    pub risk: Risk,
+    pub received_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ServerEvent {
+    Requested(Request),
+    /// Decided, timed out or dropped; the UI should remove it.
+    Resolved(u64),
+}
+
+type Pending = Arc<Mutex<HashMap<u64, Sender<Reply>>>>;
+
+pub struct HookServer {
+    pub info: RuntimeInfo,
+    pending: Pending,
+}
+
+impl HookServer {
+    /// Starts listening on a background thread. `on_event` runs on connection threads.
+    pub fn start(
+        wait: Duration,
+        on_event: impl Fn(ServerEvent) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+        let info = RuntimeInfo {
+            port: listener.local_addr()?.port(),
+            token: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+            wait_secs: wait.as_secs().max(1),
+        };
+        let pending: Pending = Arc::default();
+        let ctx = Arc::new(Ctx {
+            token: info.token.clone(),
+            wait,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(1),
+            on_event: Box::new(on_event),
+        });
+        std::thread::Builder::new()
+            .name("hook-server".into())
+            .spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let ctx = ctx.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("hook-conn".into())
+                        .spawn(move || ctx.handle(stream));
+                }
+            })?;
+        Ok(Self { info, pending })
+    }
+
+    /// Answers a pending request. Returns false if it already timed out or was decided.
+    pub fn decide(&self, id: u64, reply: Reply) -> bool {
+        let tx = self.pending.lock().unwrap().remove(&id);
+        tx.is_some_and(|tx| tx.send(reply).is_ok())
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+
+    /// Writes the port and token for the hook, readable only by this user.
+    pub fn write_runtime_file(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        // shortcut: on Windows the file relies on the per-user ACL of local app data; set an explicit ACL if that ever proves too broad.
+        let mut f = opts.open(path)?;
+        f.write_all(serde_json::to_string(&self.info)?.as_bytes())
+    }
+}
+
+struct Ctx {
+    token: String,
+    wait: Duration,
+    pending: Pending,
+    next_id: AtomicU64,
+    on_event: Box<dyn Fn(ServerEvent) + Send + Sync>,
+}
+
+impl Ctx {
+    fn handle(&self, stream: TcpStream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+        let (status, reply) = match self.read_request(&stream) {
+            Ok(payload) => ("200 OK", self.wait_for_decision(payload)),
+            Err(status) => (status, Reply::None),
+        };
+        let body = serde_json::to_string(&reply).unwrap_or_default();
+        let resp = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = (&stream).write_all(resp.as_bytes());
+    }
+
+    fn read_request(&self, stream: &TcpStream) -> Result<Value, &'static str> {
+        let mut reader = BufReader::new(stream.take(MAX_BODY as u64 + 8192));
+        let mut line = String::new();
+        reader.read_line(&mut line).map_err(|_| "400 Bad Request")?;
+        if line.trim_end() != "POST /approval HTTP/1.1" {
+            return Err("404 Not Found");
+        }
+        let (mut len, mut authorized) = (None, false);
+        loop {
+            line.clear();
+            reader.read_line(&mut line).map_err(|_| "400 Bad Request")?;
+            let l = line.trim_end();
+            if l.is_empty() {
+                break;
+            }
+            let Some((k, v)) = l.split_once(':') else {
+                return Err("400 Bad Request");
+            };
+            match k.trim().to_ascii_lowercase().as_str() {
+                "content-length" => len = v.trim().parse::<usize>().ok(),
+                "authorization" => {
+                    authorized = v
+                        .trim()
+                        .strip_prefix("Bearer ")
+                        .is_some_and(|t| same(t.as_bytes(), self.token.as_bytes()))
+                }
+                _ => {}
+            }
+        }
+        if !authorized {
+            return Err("401 Unauthorized");
+        }
+        let len = len
+            .filter(|n| *n <= MAX_BODY)
+            .ok_or("413 Payload Too Large")?;
+        let mut body = vec![0; len];
+        reader
+            .read_exact(&mut body)
+            .map_err(|_| "400 Bad Request")?;
+        serde_json::from_slice(&body).map_err(|_| "400 Bad Request")
+    }
+
+    fn wait_for_decision(&self, payload: Value) -> Reply {
+        let s = |k: &str| payload.get(k).and_then(Value::as_str).map(str::to_owned);
+        let tool = s("tool_name").unwrap_or_default();
+        let input = payload.get("tool_input").cloned().unwrap_or(Value::Null);
+        let cwd = s("cwd");
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        (self.on_event)(ServerEvent::Requested(Request {
+            id,
+            session_id: s("session_id"),
+            risk: risk::classify(&tool, &input, cwd.as_deref()),
+            cwd,
+            tool,
+            input,
+            received_at: chrono::Utc::now(),
+        }));
+        // shortcut: a hook killed early (user answered in the terminal) is only noticed at timeout; poll the socket if stale cards annoy.
+        let reply = rx.recv_timeout(self.wait).unwrap_or(Reply::None);
+        self.pending.lock().unwrap().remove(&id);
+        (self.on_event)(ServerEvent::Resolved(id));
+        reply
+    }
+}
+
+/// Constant-time comparison, so the token cannot be guessed byte by byte from timing.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hook_protocol::run_hook;
+    use crate::risk::Level;
+    use std::sync::mpsc::Receiver;
+
+    /// A permission request shaped like the documented payload; values are made up.
+    const PAYLOAD: &str = r#"{
+        "session_id": "abc-123",
+        "transcript_path": "/home/me/.claude/projects/p/abc-123.jsonl",
+        "cwd": "/home/me/app",
+        "permission_mode": "default",
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": { "command": "git push --force", "description": "Force push" },
+        "permission_suggestions": []
+    }"#;
+
+    fn server(wait_ms: u64) -> (Arc<HookServer>, Receiver<ServerEvent>, tempdir::Dir) {
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let s = HookServer::start(Duration::from_millis(wait_ms), move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        })
+        .unwrap();
+        let dir = tempdir::Dir::new();
+        s.write_runtime_file(&dir.runtime()).unwrap();
+        (Arc::new(s), rx, dir)
+    }
+
+    fn hook_in_background(dir: &tempdir::Dir) -> std::thread::JoinHandle<Option<String>> {
+        let path = dir.runtime();
+        std::thread::spawn(move || run_hook(PAYLOAD, &path))
+    }
+
+    fn next_request(rx: &Receiver<ServerEvent>) -> Request {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            ServerEvent::Requested(r) => r,
+            e => panic!("expected a request, got {e:?}"),
+        }
+    }
+
+    #[test]
+    fn allow_reaches_the_hook_in_the_agents_format() {
+        let (s, rx, dir) = server(5_000);
+        let hook = hook_in_background(&dir);
+        let req = next_request(&rx);
+        assert_eq!(req.tool, "Bash");
+        assert_eq!(req.session_id.as_deref(), Some("abc-123"));
+        assert_eq!(req.risk.level, Level::High);
+        assert_eq!(s.pending_count(), 1);
+        assert!(s.decide(req.id, Reply::Allow));
+        assert_eq!(
+            hook.join().unwrap().as_deref(),
+            Some(
+                r#"{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}"#
+            )
+        );
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ServerEvent::Resolved(id) if id == req.id)
+        );
+        assert!(!s.decide(req.id, Reply::Allow), "a request is decided once");
+    }
+
+    #[test]
+    fn deny_carries_its_message() {
+        let (s, rx, dir) = server(5_000);
+        let hook = hook_in_background(&dir);
+        let req = next_request(&rx);
+        s.decide(
+            req.id,
+            Reply::Deny {
+                message: "Denied in Lemnos".into(),
+            },
+        );
+        let out: Value = serde_json::from_str(&hook.join().unwrap().unwrap()).unwrap();
+        assert_eq!(
+            out["hookSpecificOutput"]["decision"],
+            serde_json::json!({ "behavior": "deny", "message": "Denied in Lemnos" })
+        );
+    }
+
+    #[test]
+    fn no_decision_in_time_falls_through_and_never_allows() {
+        let (s, rx, dir) = server(200);
+        let hook = hook_in_background(&dir);
+        next_request(&rx);
+        assert_eq!(hook.join().unwrap(), None);
+        assert_eq!(s.pending_count(), 0);
+    }
+
+    #[test]
+    fn wrong_token_or_closed_app_falls_through() {
+        let (s, rx, dir) = server(5_000);
+        let bad = RuntimeInfo {
+            token: "0".repeat(64),
+            ..s.info.clone()
+        };
+        std::fs::write(dir.runtime(), serde_json::to_string(&bad).unwrap()).unwrap();
+        assert_eq!(run_hook(PAYLOAD, &dir.runtime()), None);
+        assert!(
+            rx.try_recv().is_err(),
+            "an unauthorized request never reaches the UI"
+        );
+
+        let closed = RuntimeInfo {
+            port: 1,
+            ..s.info.clone()
+        };
+        std::fs::write(dir.runtime(), serde_json::to_string(&closed).unwrap()).unwrap();
+        assert_eq!(run_hook(PAYLOAD, &dir.runtime()), None);
+    }
+
+    #[test]
+    fn tokens_compare_exactly() {
+        assert!(same(b"abc", b"abc"));
+        assert!(!same(b"abc", b"abd"));
+        assert!(!same(b"abc", b"abcd"));
+    }
+
+    /// Minimal temp directory without a new dependency.
+    mod tempdir {
+        use std::path::PathBuf;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        pub struct Dir(PathBuf);
+        impl Dir {
+            pub fn new() -> Self {
+                static N: AtomicU32 = AtomicU32::new(0);
+                let p = std::env::temp_dir().join(format!(
+                    "lemnos-hook-test-{}-{}",
+                    std::process::id(),
+                    N.fetch_add(1, Ordering::Relaxed)
+                ));
+                std::fs::create_dir_all(&p).unwrap();
+                Self(p)
+            }
+            pub fn runtime(&self) -> PathBuf {
+                self.0.join("runtime.json")
+            }
+        }
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@ description = "The signal fire for your coding agents."
 authors = ["Astitva Bhardwaj"]
 edition = "2024"
 license = "MIT"
+default-run = "lemnos"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -28,6 +29,7 @@ notify-debouncer-full = "0.8.0"
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock", "serde"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
+getrandom = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
