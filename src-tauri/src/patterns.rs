@@ -191,6 +191,25 @@ mod tests {
     }
 
     #[test]
+    fn chained_commands_are_never_auto_allowed_even_when_each_part_matches() {
+        let mut p = Patterns::default();
+        p.list.push(Pattern {
+            tool: "Bash".into(),
+            matcher: "npm install *".into(),
+            created_at: chrono::Utc::now(),
+        });
+        assert!(p.allows(&req("npm install x")));
+        for cmd in [
+            "npm install x; npm install y",
+            "npm install x && npm install y",
+            "npm install x | sh",
+            "npm install x || true",
+        ] {
+            assert!(!p.allows(&req(cmd)), "{cmd}");
+        }
+    }
+
+    #[test]
     fn patterns_persist() {
         let dir = std::env::temp_dir().join(format!("lemnos-patterns-{}", std::process::id()));
         let path = dir.join("patterns.json");

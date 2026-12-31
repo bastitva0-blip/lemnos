@@ -251,9 +251,70 @@ fn settings_file() -> Result<PathBuf, String> {
     crate::paths::claude_settings_file().ok_or_else(|| "No home folder".into())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookState {
+    #[serde(flatten)]
+    pub status: HookStatus,
+    /// False when the settings entry points to a program that no longer exists.
+    pub program_found: bool,
+}
+
 #[tauri::command]
-pub async fn hooks_status() -> Result<HookStatus, String> {
-    hooks_installer::status(&settings_file()?).map_err(|e| e.to_string())
+pub async fn hooks_status() -> Result<HookState, String> {
+    let status = hooks_installer::status(&settings_file()?).map_err(|e| e.to_string())?;
+    let program_found = match &status {
+        HookStatus::Installed { command, .. } => hooks_installer::program_of(command).exists(),
+        HookStatus::NotInstalled => true,
+    };
+    Ok(HookState {
+        status,
+        program_found,
+    })
+}
+
+/// Launch at login. Off unless the user turns it on; development builds never register.
+#[tauri::command]
+pub async fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    if cfg!(debug_assertions) {
+        return Err("Start at login is not available in development builds.".into());
+    }
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    }
+    .map_err(|e| e.to_string())
+}
+
+fn first_run_marker(app: &AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("first-run-done"))
+}
+
+#[tauri::command]
+pub async fn first_run_needed(app: AppHandle) -> Result<bool, ()> {
+    Ok(first_run_marker(&app).is_some_and(|m| !m.exists()))
+}
+
+#[tauri::command]
+pub async fn first_run_done(app: AppHandle) -> Result<(), String> {
+    let marker = first_run_marker(&app).ok_or("No app config folder")?;
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(marker, b"").map_err(|e| e.to_string())
 }
 
 /// Computes the change without writing anything.

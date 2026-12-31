@@ -18,7 +18,7 @@ mod windows;
 
 use parser::claude_code::ClaudeCodeSource;
 use tauri::Manager;
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 /// Passed by the login item so the app starts in the tray without opening its window.
@@ -45,8 +45,6 @@ pub fn run() {
                         windows::toggle_popover(app, None);
                     }
                 });
-            // Off until the first-run screen exists and the user opts in there.
-            enable_autostart_once(app, false);
 
             let engine = watcher::Engine::new(
                 Box::new(ClaudeCodeSource { override_dir: None }),
@@ -73,6 +71,10 @@ pub fn run() {
             ipc::remove_pattern,
             ipc::approval_history,
             ipc::hooks_status,
+            ipc::get_autostart,
+            ipc::set_autostart,
+            ipc::first_run_needed,
+            ipc::first_run_done,
             ipc::hooks_preview,
             ipc::hooks_apply,
             windows::fit_popover,
@@ -88,22 +90,4 @@ pub fn run() {
                 let _ = std::fs::remove_file(f);
             }
         });
-}
-
-/// Turns on launch at login once, after the user opted in. Never again after that, so a user
-/// who switches it off in the OS keeps it off. Dev builds never register.
-fn enable_autostart_once(app: &tauri::App, opted_in: bool) {
-    if !opted_in || cfg!(debug_assertions) {
-        return;
-    }
-    let Ok(dir) = app.path().app_config_dir() else {
-        return;
-    };
-    let marker = dir.join("autostart-initialized");
-    if marker.exists() {
-        return;
-    }
-    if app.autolaunch().enable().is_ok() {
-        let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&marker, b""));
-    }
 }

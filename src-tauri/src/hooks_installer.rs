@@ -89,6 +89,11 @@ pub fn hook_command(program: &Path) -> String {
     }
 }
 
+/// The program a hook command runs, without the quotes `hook_command` adds.
+pub fn program_of(command: &str) -> PathBuf {
+    PathBuf::from(command.trim().trim_matches('"'))
+}
+
 /// A handler is ours if it runs a program named `lemnos-hook`, wherever it lives.
 fn is_ours(handler: &Value) -> bool {
     handler
@@ -448,6 +453,10 @@ mod tests {
             r#""C:\Users\A B\AppData\Local\lemnos\bin\lemnos-hook.exe""#
         );
         assert!(is_ours(&json!({ "command": cmd })));
+        assert_eq!(
+            program_of(&cmd),
+            PathBuf::from(r"C:\Users\A B\AppData\Local\lemnos\bin\lemnos-hook.exe")
+        );
         assert!(!is_ours(&json!({ "command": "not-lemnos-hook-wrapper" })));
     }
 
