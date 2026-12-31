@@ -1,10 +1,13 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Button, SectionLabel, StatusGlyph } from '../components/ui';
+import { isTauri } from '@tauri-apps/api/core';
+import { Button, CommandBlock, Kbd, RiskBadge, SectionLabel, StatusGlyph } from '../components/ui';
+import { decideApproval } from '../lib/ipc';
+import { detectPlatform } from '../lib/platform';
 import { ago, ctx, tokens, usd, when } from '../lib/format';
 import { agentLabel } from '../lib/agents';
 import { secondsSince } from '../lib/rows';
-import type { Snapshot, Turn, Usage } from '../lib/types';
+import type { PendingApproval, Snapshot, Turn, Usage } from '../lib/types';
 import { useSessionDetail } from '../lib/useSnapshot';
 
 function duration(t: Turn): string {
@@ -92,6 +95,37 @@ function TurnRow({ t, expanded, onToggle }: { t: Turn; expanded: boolean; onTogg
   );
 }
 
+function ApprovalPanel({ a }: { a: PendingApproval }) {
+  const decide = (allow: boolean) => isTauri() && void decideApproval(a.id, allow);
+  const high = a.risk.level === 'high';
+  useEffect(() => {
+    if (high) return; // high risk needs a click
+    const mac = detectPlatform() === 'macos';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && (mac ? e.metaKey : e.ctrlKey)) void (isTauri() && decideApproval(a.id, true));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [a.id, high]);
+  return (
+    <section aria-label="Waiting for approval" className="space-y-3 rounded-lg border border-fg p-4">
+      <SectionLabel>Waiting for approval</SectionLabel>
+      <p className="text-heading font-semibold">{a.label}</p>
+      {a.command && <CommandBlock command={a.command} />}
+      <RiskBadge level={a.risk.level} reason={a.risk.reason} />
+      <div className="flex items-center gap-2 pt-1">
+        <Button variant="primary" onClick={() => decide(true)} hint={high ? undefined : <Kbd action="approve" />}>
+          Approve
+        </Button>
+        <Button variant="secondary" onClick={() => decide(false)}>
+          Deny
+        </Button>
+        <span className="ml-auto text-small text-fg2">If nobody answers, the agent asks in its terminal.</span>
+      </div>
+    </section>
+  );
+}
+
 export function SessionDetail({
   id,
   snap,
@@ -145,6 +179,10 @@ export function SessionDetail({
         </div>
         {s.projectPath && <p className="mt-1 pl-6 font-mono text-mono-sm text-fg2">{s.projectPath}</p>}
       </div>
+
+      {s.pendingApproval && s.capabilities.approve && (
+        <ApprovalPanel key={s.pendingApproval.id} a={s.pendingApproval} />
+      )}
 
       <div className="space-y-3 border-y border-line py-4">
         <dl className="grid grid-cols-4 gap-6">

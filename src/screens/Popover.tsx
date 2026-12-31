@@ -8,6 +8,7 @@ import { detectPlatform } from '../lib/platform';
 import { toRows } from '../lib/rows';
 import { useSnapshot } from '../lib/useSnapshot';
 import { listState } from '../lib/listState';
+import { decide, keyboardTarget } from '../lib/approve';
 import { ListPlaceholder } from './states';
 
 export default function Popover() {
@@ -23,18 +24,22 @@ export default function Popover() {
     return () => ro.disconnect();
   }, []);
 
+  const state = listState(snap);
+  const active = snap?.sessions.filter((s) => s.status !== 'done') ?? [];
+  const rows = toRows(active, now);
+  const target = keyboardTarget(rows);
+
   useEffect(() => {
     const mac = detectPlatform() === 'macos';
     const onKey = (e: KeyboardEvent) => {
+      const mod = mac ? e.metaKey : e.ctrlKey;
       if (e.key === 'Escape' && isTauri()) getCurrentWindow().hide();
-      if (e.key === '0' && (mac ? e.metaKey : e.ctrlKey)) openMain();
+      if (e.key === '0' && mod) openMain();
+      if (e.key === 'Enter' && mod && target) decide(target, true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const state = listState(snap);
-  const active = snap?.sessions.filter((s) => s.status !== 'done') ?? [];
+  }, [target]);
 
   return (
     <div ref={root} className="flex flex-col bg-bg p-3 text-fg">
@@ -53,10 +58,16 @@ export default function Popover() {
       ) : (
         // Six rows, then scroll.
         <div className="max-h-[504px] divide-y divide-line overflow-y-auto pt-2">
-          {toRows(active, now).map((r) => (
+          {rows.map((r) => (
             // The divider sits on a plain wrapper; on the rounded row it would curve at the ends.
             <div key={r.id} className="py-px">
-              <SessionRow s={r} onOpen={() => openSession(r.id)} />
+              <SessionRow
+                s={r}
+                onOpen={() => openSession(r.id)}
+                onApprove={() => decide(r, true)}
+                onDeny={() => decide(r, false)}
+                onInspect={() => openSession(r.id)}
+              />
             </div>
           ))}
         </div>

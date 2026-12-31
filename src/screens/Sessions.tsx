@@ -1,4 +1,5 @@
 import { Button, SessionRow } from '../components/ui';
+import { decide } from '../lib/approve';
 import { usd } from '../lib/format';
 import { rescan } from '../lib/ipc';
 import { logPaths } from '../lib/agents';
@@ -56,7 +57,14 @@ export function Sessions({ snap, now, onOpen }: { snap: Snapshot | null; now: nu
           <div className="divide-y divide-line">
             {toRows(snap!.sessions, now).map((r) => (
               <div key={r.id} className="py-px">
-                <SessionRow s={r} size="window" onOpen={() => onOpen(r.id)} />
+                <SessionRow
+                  s={r}
+                  size="window"
+                  onOpen={() => onOpen(r.id)}
+                  onApprove={() => decide(r, true)}
+                  onDeny={() => decide(r, false)}
+                  onInspect={() => onOpen(r.id)}
+                />
               </div>
             ))}
           </div>

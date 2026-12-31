@@ -44,6 +44,8 @@ export function toRows(sessions: Session[], now: number): SessionRowData[] {
       secondsAgo: secondsSince(s.lastActivityAt, now),
       activity: s.activity,
       canApprove: s.capabilities.approve,
+      approvalId: s.pendingApproval?.id ?? null,
+      risk: s.pendingApproval?.risk ?? null,
     };
   });
 }

@@ -29,6 +29,16 @@ function toSession(s: (typeof sessions)[number], now: number): Session {
     error: s.error ?? null,
     turnCount: s.turn,
     lastTurnError: s.status === 'error',
+    pendingApproval: s.approval
+      ? {
+          id: 1,
+          tool: s.approval.tool,
+          label: s.lastAction ?? 'Waiting for approval',
+          command: s.approval.command,
+          risk: { level: s.approval.risk, reason: s.approval.reason },
+          receivedAt: iso(s.lastActivitySecAgo, now),
+        }
+      : null,
   };
 }
 

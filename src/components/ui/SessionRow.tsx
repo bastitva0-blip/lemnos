@@ -1,9 +1,10 @@
 import type React from 'react';
 import { ago, ctx, usd } from '../../lib/format';
-import type { Status } from '../../lib/types';
+import type { RiskLevel, Status } from '../../lib/types';
 import { ActivityLine } from './ActivityLine';
 import { Button } from './Button';
 import { Kbd } from './Kbd';
+import { RiskBadge } from './RiskBadge';
 import { StatusGlyph } from './StatusGlyph';
 
 export interface SessionRowData {
@@ -20,6 +21,9 @@ export interface SessionRowData {
   activity: number[];
   /** The session's agent can answer approvals; Approve/Deny render only then. */
   canApprove: boolean;
+  /** The pending permission request, when waiting. */
+  approvalId: number | null;
+  risk: { level: RiskLevel; reason: string } | null;
 }
 
 export function SessionRow({
@@ -65,6 +69,11 @@ export function SessionRow({
       </div>
       <div className="mt-1 flex items-center gap-2 pl-6 text-small text-fg2">
         <span className="min-w-0 truncate">
+          {waiting && s.risk && (
+            <span className="mr-2" title={s.risk.reason}>
+              <RiskBadge level={s.risk.level} />
+            </span>
+          )}
           {s.status === 'error' && <span className="underline">Error</span>}
           {s.status === 'error' && s.lastAction ? ' · ' : null}
           {s.lastAction}
@@ -85,10 +94,16 @@ export function SessionRow({
       )}
       {waiting && s.canApprove && (
         <div className="mt-3 flex items-center gap-2 pl-6" onClick={(e) => e.stopPropagation()}>
-          <Button variant="primary" size={size} onClick={onApprove} hint={<Kbd action="approve" />}>
+          {/* High-risk requests need a click; the keyboard shortcut skips them. */}
+          <Button
+            variant="primary"
+            size={size}
+            onClick={onApprove}
+            hint={s.risk?.level === 'high' ? undefined : <Kbd action="approve" />}
+          >
             Approve
           </Button>
-          <Button variant="secondary" size={size} onClick={onDeny} hint={<Kbd action="deny" />}>
+          <Button variant="secondary" size={size} onClick={onDeny}>
             Deny
           </Button>
           <Button variant="tertiary" size={size} onClick={onInspect} className="ml-auto">

@@ -42,7 +42,39 @@ export interface Session {
   error: string | null;
   turnCount: number;
   lastTurnError: boolean;
+  /** A permission request from this session waiting in Lemnos. */
+  pendingApproval: PendingApproval | null;
 }
+
+export type RiskLevel = 'low' | 'med' | 'high';
+
+export interface PendingApproval {
+  id: number;
+  tool: string;
+  /** What the agent wants to do, e.g. "Running git push". */
+  label: string;
+  command: string | null;
+  risk: { level: RiskLevel; reason: string };
+  receivedAt: string;
+}
+
+export interface DiffLine {
+  kind: ' ' | '+' | '-';
+  text: string;
+}
+
+/** A previewed change to the agent's settings file. */
+export interface HookPlan {
+  path: string;
+  before: string | null;
+  after: string;
+  diff: DiffLine[];
+  changed: boolean;
+  /** Permission hooks from other tools. */
+  otherHooks: number;
+}
+
+export type HookStatus = { state: 'notInstalled' } | { state: 'installed'; command: string; timeout: number | null };
 
 export interface Totals {
   sessions: number;
