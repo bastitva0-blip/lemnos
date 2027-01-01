@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a change or a new agent.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Lemnos stays local, never acts for you, and adds agents only when their data can be read reliably. CONTRIBUTING.md explains what fits.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+  - type: textarea
+    id: agent
+    attributes:
+      label: For a new agent
+      description: Where it keeps its session files, a link to its documentation, and a short redacted sample if you can share one.

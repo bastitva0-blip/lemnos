@@ -1,8 +1,29 @@
-# lemnos
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Lemnos icon">
+</p>
 
-The signal fire for your coding agents.
+<h1 align="center">Lemnos</h1>
 
-Lemnos is one place for all your coding agents. It lives in the macOS menu bar or the Windows system tray, watches your agent sessions, and shows which one needs you, what each is doing, and what it costs so far.
+<p align="center">
+  <b>The signal fire for your coding agents.</b><br>
+  One tray app that shows which agent session needs you, lets you answer its permission requests, and tracks what the work costs.
+</p>
+
+<p align="center">
+  <a href="https://github.com/bastitva0-blip/lemnos/actions/workflows/ci.yml"><img src="https://github.com/bastitva0-blip/lemnos/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/bastitva0-blip/lemnos/releases/latest"><img src="https://img.shields.io/github/v/release/bastitva0-blip/lemnos?label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey" alt="Windows and macOS">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/bastitva0-blip/lemnos" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-approvals-work">How approvals work</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 ![Sessions, sorted by what needs you](screenshots/sessions-dark.png)
 
@@ -10,16 +31,18 @@ Lemnos is one place for all your coding agents. It lives in the macOS menu bar o
 
 ## Why
 
-Running several agents at once means several terminals, each of which may be quietly waiting for a yes. Lemnos puts every session in one list sorted by what needs you, lets you answer permission requests from the tray, and keeps a running total of what the work would cost at API prices.
+Running several agents at once means several terminals, each of which may be quietly waiting for a yes. Lemnos lives in the Windows system tray or the macOS menu bar, puts every session in one list sorted by what needs you, lets you answer permission requests without hunting for the right terminal, and keeps a running total of what the work would cost at API prices.
 
-## What it does
+## Highlights
 
-- **Sessions:** finds your agents' sessions on your machine and follows them live: project, model, status (waiting, running, idle, done, error), last action, context used and cost.
-- **Approvals:** answer a blocked tool call from the tray or the window, with a risk label for each command. If Lemnos is closed or nobody answers in time, the agent asks in its own terminal as usual. Lemnos never approves anything you didn't approve, apart from patterns you saved yourself, and those never cover high-risk or chained commands.
-- **Costs:** today, this week and this month, by project, by model and per day. Subscription users see an "API equivalent", never a bill.
-- **Budgets:** daily and per-session caps with a warning, and an optional auto-deny when a cap is reached (off by default).
-- **Alerts:** desktop notifications, and optional phone alerts through ntfy.
-- **History:** every session Lemnos has seen, searchable, kept even after the agent deletes its old logs.
+- **One list, sorted by attention.** Waiting first, then errors, running, idle and done, with project, model, last action, context used and cost for each session.
+- **Approve from the tray.** A blocked tool call shows up with a risk label (LOW, MED or HIGH) and the reason for it. Answer it with a click or a keystroke. If Lemnos is closed or nobody answers in time, the agent asks in its own terminal as usual.
+- **Never approves on its own.** Only patterns you saved yourself are allowed automatically, and they never cover high-risk or chained commands. Every decision records who or what made it.
+- **Costs you can read.** Today, this week and this month, by project, by model and per day. Subscription users see an "API equivalent", never a bill.
+- **Budgets.** Daily and per-session caps with a warning, and an optional auto-deny when a cap is reached (off by default).
+- **Alerts.** Desktop notifications that open the session when clicked, and optional phone alerts through ntfy, with pause and quiet hours.
+- **History.** Every session Lemnos has seen, searchable, kept even after the agent deletes its old logs.
+- **Local and light.** No account, no telemetry, about 2 MB to download.
 
 ![A waiting approval with its risk label](screenshots/approval.png)
 
@@ -29,19 +52,46 @@ Running several agents at once means several terminals, each of which may be qui
 
 ## Agents
 
-- **Supported in v1:** Claude Code.
-- **Planned:** Codex, OpenCode and Antigravity. Each is added once its local session data has been checked and can be read reliably.
+| Agent | Sessions and costs | Approvals |
+|---|---|---|
+| Claude Code | Yes | Yes, through its `PermissionRequest` hook |
+| Codex | Planned (v1.1) | — |
+| OpenCode | Planned (v1.1) | — |
+| Antigravity | Planned (v1.2), if its local data can be read without hacks | — |
+
+Each agent is added only once its local session data has been checked and can be read reliably.
 
 ## Install
 
-Download the latest build from [Releases](https://github.com/bastitva0-blip/lemnos/releases): `.msi` or `-setup.exe` for Windows, `.dmg` for macOS (one universal build for Apple silicon and Intel). winget and Homebrew packages will follow the first release.
+Download the latest build from [Releases](https://github.com/bastitva0-blip/lemnos/releases):
 
-The v1 builds are not code-signed yet, so your OS warns the first time:
+| OS | File |
+|---|---|
+| Windows 10 or later (x64) | `Lemnos_<version>_x64-setup.exe` or `Lemnos_<version>_x64_en-US.msi` |
+| macOS 14 or later (Apple silicon and Intel) | `Lemnos_<version>_universal.dmg` |
+
+winget and Homebrew packages will follow.
+
+The builds are not code-signed yet, so your OS warns the first time:
 
 - **Windows:** SmartScreen says "Windows protected your PC". Choose **More info**, then **Run anyway**.
 - **macOS:** open the app once with right-click (or Control-click) → **Open** → **Open**. On recent macOS versions you may need **System Settings → Privacy & Security → Open Anyway** instead.
 
-On first start Lemnos shows three short steps: the sessions it found, the optional approvals hook, and how you pay for Claude Code.
+## Quick start
+
+1. Start Lemnos. Its icon appears in the system tray (Windows; check the `^` overflow) or the menu bar (macOS), and three short welcome steps follow: the sessions it found, the optional approvals hook, and how you pay for Claude Code.
+2. Click the icon (or press **Ctrl+Alt+L** / **⌥⌘L**) for the popover: sessions that need you are on top.
+3. To answer permission requests in Lemnos, install the hook: **Settings → Approvals → Preview install**, check the change, then **Install hook**. Restart running Claude Code sessions so they pick it up.
+4. Optional: set a daily cap in **Settings → Budget**, and phone alerts in **Settings → Phone alerts**.
+
+### Keyboard shortcuts
+
+| Action | Windows | macOS |
+|---|---|---|
+| Show or hide the popover (anywhere) | Ctrl+Alt+L | ⌥⌘L |
+| Approve the request on screen (not for HIGH risk) | Ctrl+Enter | ⌘↩ |
+| Open the main window from the popover | Ctrl+0 | ⌘0 |
+| Close the popover, or go back from a session | Esc | ⎋ |
 
 ## How approvals work
 
@@ -62,7 +112,7 @@ The only network call is the optional phone alert through [ntfy](https://ntfy.sh
 
 Lemnos shows a desktop notification for each new permission request, an error, a finished turn and a budget threshold, unless alerts are paused or it is within your quiet hours. Clicking a notification opens that session, with its waiting approval. On Windows this works while the notification is on screen and only in the installed app (not a development build); a notification clicked later in the Action Center may only bring Lemnos forward. Notifications have no Approve or Deny buttons; you decide in Lemnos.
 
-## Platforms
+## Requirements
 
 Windows 10 or later, macOS 14 or later.
 
@@ -78,11 +128,18 @@ Windows 10 or later, macOS 14 or later.
 
 **Can "Always allow" approve something dangerous?** Patterns only cover a single shell command that isn't high risk. Chained commands (`a; b`, `a && b`, `a || b`, `a | b`) and high-risk commands always wait for you, even if a pattern matches.
 
+**Can I send instructions to a session from Lemnos?** Not yet. Lemnos shows what each session is doing and answers permission requests; you still type instructions in the agent's own terminal. Sending a message to a session is planned for v2.0, through each agent's official resume interface, with a preview and an explicit Send, never automatic.
+
 **Can I approve from my phone?** Not in v1. Phone alerts tell you something needs you; you answer on the computer.
 
 **Why does History not show sessions from before I installed Lemnos?** History is Lemnos's own index, filled from the sessions it reads. The first scan covers the current month and the last seven days.
 
+## Contributing
+
+Bug reports, agent data samples and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks and what fits the project, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). To report a security problem, follow [SECURITY.md](SECURITY.md) instead of opening an issue.
+
 ## Build from source
+
 
 Prerequisites: Node.js LTS, Rust (stable), and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS. On Windows this means the Microsoft C++ Build Tools with the MSVC Rust toolchain.
 

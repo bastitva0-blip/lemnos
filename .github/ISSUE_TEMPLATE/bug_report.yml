@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Lemnos doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, don't use this form: see SECURITY.md.
+        Session logs can contain code, paths and secrets. Redact anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Lemnos version
+      description: 'Windows: Settings → Apps. macOS: Finder → Lemnos → Get Info.'
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple silicon)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      placeholder: Claude Code 2.1.0
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Sessions list or detail
+        - Approvals or the hook
+        - Costs or budgets
+        - Notifications or phone alerts
+        - History
+        - Install, start-up or tray
+        - Other
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or log excerpts
+      description: Optional. Redact paths, code and secrets.
