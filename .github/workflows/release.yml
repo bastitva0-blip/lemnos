@@ -63,7 +63,7 @@ jobs:
         with:
           tagName: ${{ env.TAG }}
           releaseName: 'Lemnos ${{ env.TAG }}'
-          releaseBody: 'What changed: see CHANGELOG.md. The builds are not code-signed yet; the README''s Install section explains the first-run warning on Windows and macOS.'
+          releaseBody: "What changed: see CHANGELOG.md. The builds are not code-signed yet; the README's Install section explains the first-run warning on Windows and macOS."
           releaseDraft: true
           prerelease: ${{ contains(env.TAG, '-') }}
           args: ${{ matrix.os == 'windows-latest' && contains(env.TAG, '-') && '--bundles nsis' || matrix.args }}
