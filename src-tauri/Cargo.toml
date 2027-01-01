@@ -1,6 +1,6 @@
 [package]
 name = "lemnos"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 description = "The signal fire for your coding agents."
 authors = ["Astitva Bhardwaj"]
 edition = "2024"

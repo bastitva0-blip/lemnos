@@ -6,7 +6,7 @@ Lemnos is one place for all your coding agents. It lives in the macOS menu bar o
 
 ![Sessions, sorted by what needs you](screenshots/sessions-dark.png)
 
-> **Status:** release candidate for v1.0. No signed release yet; see [Install](#install).
+> **Status:** v1.0. Builds are not code-signed yet; see [Install](#install). The macOS build has not yet been tested on a real Mac.
 
 ## Why
 
